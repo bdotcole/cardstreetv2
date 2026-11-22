@@ -136,3 +136,49 @@ export function canBuyerCancelUnshipped(
     const due = buyerCancelDate(order.created_at);
     return !!due && due.getTime() <= now;
 }
+
+/**
+ * Why a seller cannot send a paid order (the Can't send this order sheet,
+ * /api/orders/seller-cancel). Until 2026-11-22 a seller had no way to say so:
+ * 7 of the 53 checkouts paid since 2026-10-01 were cancelled after payment,
+ * all for a seller who did not ship, and six of those buyers waited 4 to 30
+ * days because only the buyer, the 8-day cron or an admin could cancel.
+ */
+export const SELLER_CANCEL_REASONS = ['sold_elsewhere', 'cannot_find', 'damaged', 'other'] as const;
+export type SellerCancelReason = (typeof SELLER_CANCEL_REASONS)[number];
+
+/** Locale keys for each reason, under the parcel namespace. */
+export const SELLER_CANCEL_REASON_KEYS: Record<SellerCancelReason, string> = {
+    sold_elsewhere: 'parcel.cantSendReasonSold',
+    cannot_find: 'parcel.cantSendReasonLost',
+    damaged: 'parcel.cantSendReasonDamaged',
+    other: 'parcel.cantSendReasonOther',
+};
+
+export function isSellerCancelReason(value: unknown): value is SellerCancelReason {
+    return typeof value === 'string' && (SELLER_CANCEL_REASONS as readonly string[]).includes(value);
+}
+
+/**
+ * An auction win, as lib/auctionSettlement writes it. Its runner-up may be
+ * owed a second chance, so undoing one is a support decision, not a button.
+ */
+export function isAuctionOrder(order: { transfer_group?: string | null; payment_method?: string | null }): boolean {
+    return order.payment_method === 'auction_invoice' || (order.transfer_group || '').startsWith('auction_');
+}
+
+/**
+ * The seller may cancel and refund this order themselves: nothing has left
+ * (isUnshippedOrder, the buyer's and the cron's rule), no label is being
+ * minted for it this second (a PENDING claim, lib/parcels), and it is not an
+ * auction win. No waiting period: a seller who knows the card is gone should
+ * say so on day one.
+ */
+export function canSellerCancel(
+    order: { status: string; break_spot_id?: string | null; transfer_group?: string | null; payment_method?: string | null },
+    label: UnshippedCheckLabel | null | undefined,
+): boolean {
+    if (isAuctionOrder(order)) return false;
+    if (!isUnshippedOrder(order, label)) return false;
+    return label?.tracking_number !== 'PENDING';
+}

@@ -5,9 +5,11 @@
  * SQL for the order, the listing, the buyer's collection row, the sale that
  * fed internal pricing, and a chat message to each side (orders 19c2ec52,
  * 1ca10d5f, 0bc2a34b...). This module does all of it once, from three
- * callers: the buyer who gives up on an unshipped order
- * (/api/orders/cancel-unshipped), the cancel-unshipped-orders cron, and the
- * admin's Cancel and refund button (/api/admin/orders/[id]/refund).
+ * callers: the cancel-unshipped-orders cron, the admin's Cancel and refund
+ * button (/api/admin/orders/[id]/refund, which is also how a buyer's
+ * cancellation request is granted), and the seller who cannot send the order
+ * (/api/orders/seller-cancel: the card sold somewhere else, is lost or
+ * damaged).
  *
  * Money: TH orders are direct charges on the seller's connected account, so
  * the refund is created there (stripeAccount) with refund_application_fee so
@@ -32,12 +34,12 @@ import { isUnshippedOrder } from '@/lib/orderDisputes';
 import { restoreVouchersForTransferGroup } from '@/lib/rewards';
 import { sendOrderRefundedNotification, sendOrderCancelledSellerNotification } from '@/lib/courier';
 
-export type RefundSource = 'buyer_cancel' | 'auto_unshipped' | 'admin';
+export type RefundSource = 'buyer_cancel' | 'auto_unshipped' | 'admin' | 'seller_cancel';
 
 export interface RefundParams {
     orderIds: string[];
     source: RefundSource;
-    /** Who asked: the buyer, the admin, or null for the cron. */
+    /** Who asked: the buyer, the seller, the admin, or null for the cron. */
     actorId: string | null;
     note?: string | null;
     /** The money already went back through the Stripe dashboard; only record and reverse. */
@@ -68,6 +70,7 @@ const CANCEL_REASON: Record<RefundSource, string> = {
     buyer_cancel: 'buyer_cancelled_unshipped',
     auto_unshipped: 'seller_unshipped_auto',
     admin: 'admin_refund',
+    seller_cancel: 'seller_cancelled',
 };
 
 interface LabelStub { tracking_number: string | null; status: string | null; handed_off_at?: string | null }
@@ -282,7 +285,7 @@ export async function refundAndCancelOrders(admin: SupabaseClient, p: RefundPara
         console.error('[OrderRefunds] seller notification failed (non-fatal):', e);
     }
     if (p.source !== 'admin') {
-        Sentry.captureMessage(`Order refunded automatically (${p.source})`, {
+        Sentry.captureMessage(p.source === 'seller_cancel' ? 'Seller cancelled a paid order' : `Order refunded automatically (${p.source})`, {
             level: 'info',
             tags: { handler: 'orderRefunds', source: p.source },
             extra: { orderIds: ids, amountThb, sellerId, buyerId, stripeRefundId },
@@ -357,8 +360,10 @@ async function clawBackRewards(admin: SupabaseClient, orderIds: string[], p: Ref
 }
 
 /**
- * A refund the seller caused by not shipping is a strike. Recorded on the
- * profile (migration 20261108) for the admin to see; nothing is enforced
+ * A refund the seller caused by not shipping is a strike, whether the buyer
+ * or the cron had to cancel or the seller said themselves that the card was
+ * gone (order_refunds.source tells the two apart). Recorded on the profile
+ * (migration 20261108) for the admin to see; nothing is enforced
  * automatically yet.
  */
 async function recordSellerStrike(admin: SupabaseClient, sellerId: string): Promise<void> {

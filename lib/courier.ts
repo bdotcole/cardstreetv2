@@ -386,7 +386,8 @@ export function soldNotificationContent(totalAmount: number, orderId: string, it
                     (langWord ? `ผู้ซื้อสั่งการ์ดเวอร์ชัน${langWord.th} กรุณาส่งการ์ดใบนั้น ` : '') +
                     'เปิดคำสั่งซื้อแล้วเลือกวิธีส่ง: เรียกพนักงาน Flash มารับถึงที่ (พิมพ์ใบปะหน้าจากแอป) ' +
                     'หรือส่งเองที่เคาน์เตอร์ไหนก็ได้ เช่น Flash Express ไปรษณีย์ไทย Kerry หรือ J&T แล้วกรอกเลขพัสดุ ไม่ต้องมีเครื่องพิมพ์ ' +
-                    'หากผู้ซื้อคนเดียวกันมีหลายออเดอร์ คุณสามารถรวมส่งเป็นพัสดุเดียวได้',
+                    'หากผู้ซื้อคนเดียวกันมีหลายออเดอร์ คุณสามารถรวมส่งเป็นพัสดุเดียวได้ ' +
+                    'ถ้าไม่มีการ์ดใบนี้แล้ว (เช่น ขายช่องทางอื่นไปแล้ว) กด "ส่งคำสั่งซื้อนี้ไม่ได้?" ในคำสั่งซื้อ ผู้ซื้อจะได้รับเงินคืนทันที',
             },
             {
                 text:
@@ -396,7 +397,8 @@ export function soldNotificationContent(totalAmount: number, orderId: string, it
                     (langWord ? `The buyer ordered the ${langWord.en}-language print, so please ship that one. ` : '') +
                     'Open the order and choose how to send it: book a Flash courier to collect it from you (you print the label from the app), ' +
                     'or send it yourself from any counter (Flash Express, Thailand Post, Kerry or J&T) and enter the tracking number. No printer needed. ' +
-                    'If the same buyer has several orders, you can combine them into one parcel.',
+                    'If the same buyer has several orders, you can combine them into one parcel. ' +
+                    'No longer have the card (sold somewhere else, for example)? Tap "Can\'t send this order?" on the order and the buyer is refunded right away.',
                 muted: true,
             },
         ],
@@ -3439,8 +3441,11 @@ export async function sendShipReminderNotification(
     const title = overdue
         ? `คำสั่งซื้อ #${shortId} เลยกำหนดส่งแล้ว · Order #${shortId} is overdue`
         : `อย่าลืมส่ง #${shortId} · Ship order #${shortId}`;
+    // From the overdue reminder on, the push also names the way out: most
+    // sellers only ever see the push, and a seller who has not shipped after
+    // two days is the one most likely not to have the card any more.
     const body = overdue
-        ? `ผู้ซื้อจ่ายเงินมา ${order.hoursSincePaid} ชม.แล้ว กรุณาส่ง ${what} วันนี้ · Paid ${order.hoursSincePaid}h ago. Please ship ${what} today.`
+        ? `ผู้ซื้อจ่ายเงินมา ${order.hoursSincePaid} ชม.แล้ว กรุณาส่ง ${what} วันนี้ ถ้าส่งไม่ได้ กดยกเลิกในคำสั่งซื้อเพื่อคืนเงินผู้ซื้อ · Paid ${order.hoursSincePaid}h ago. Please ship ${what} today, or cancel it on the order to refund the buyer.`
         : `ผู้ซื้อจ่ายเงินแล้ว กรุณาส่ง ${what} ภายใน ${shipBy ?? `${order.handlingDays} วัน`} · Paid. Please ship ${what} by ${shipBy ?? `${order.handlingDays} days`}.`;
     const url = `${appBaseUrl()}/orders/${order.orderId}?utm_source=courier&utm_medium=${wantPush ? 'push' : 'email'}&utm_campaign=ship_reminder_${order.stage}`;
 
@@ -3467,8 +3472,10 @@ export async function sendShipReminderNotification(
                         { text: body },
                         {
                             text:
-                                'เปิดคำสั่งซื้อแล้วเลือก: เรียกพนักงาน Flash มารับ หรือส่งเองที่เคาน์เตอร์ไหนก็ได้แล้วกรอกเลขพัสดุ · ' +
-                                'Open the order and pick one: a Flash courier collects it, or send it yourself from any counter and enter the number.',
+                                'เปิดคำสั่งซื้อแล้วเลือก: เรียกพนักงาน Flash มารับ หรือส่งเองที่เคาน์เตอร์ไหนก็ได้แล้วกรอกเลขพัสดุ ' +
+                                'ถ้าไม่มีการ์ดแล้ว กด "ส่งคำสั่งซื้อนี้ไม่ได้?" เพื่อยกเลิกและคืนเงินผู้ซื้อทันที · ' +
+                                'Open the order and pick one: a Flash courier collects it, or send it yourself from any counter and enter the number. ' +
+                                'No longer have the card? Tap "Can\'t send this order?" to cancel it and refund the buyer right away.',
                             muted: true,
                         },
                     ],
@@ -3524,7 +3531,7 @@ export async function sendUnshippedOrderAlert(alert: {
 
 // ─── Refund and cancellation notices (lib/orderRefunds) ──────────────────────
 
-export type OrderRefundReason = 'buyer_cancel' | 'auto_unshipped' | 'admin';
+export type OrderRefundReason = 'buyer_cancel' | 'auto_unshipped' | 'admin' | 'seller_cancel';
 
 export interface OrderRefundDetails {
     /** The checkout's first order: the push and the email CTA land on its page. */
@@ -3555,9 +3562,11 @@ export async function sendOrderRefundedNotification(buyerId: string, d: OrderRef
     const what = d.itemName ? ` (${d.itemName}${(d.itemCount ?? 1) > 1 ? ` +${(d.itemCount ?? 1) - 1}` : ''})` : '';
     const whyTh = d.reason === 'auto_unshipped'
         ? 'ผู้ขายไม่ได้จัดส่งภายในกำหนด ระบบจึงยกเลิกคำสั่งซื้อให้'
+        : d.reason === 'seller_cancel' ? 'ผู้ขายแจ้งว่าไม่สามารถส่งการ์ดใบนี้ได้แล้ว'
         : d.reason === 'buyer_cancel' ? 'ตามที่คุณขอยกเลิก' : 'ทีมงาน Cardstreet ยกเลิกคำสั่งซื้อนี้ให้';
     const whyEn = d.reason === 'auto_unshipped'
         ? 'The seller did not ship in time, so we cancelled it for you.'
+        : d.reason === 'seller_cancel' ? 'The seller told us they can no longer send this card.'
         : d.reason === 'buyer_cancel' ? 'You asked to cancel it.' : 'The Cardstreet team cancelled it.';
     const title = `คืนเงิน ${amount} คำสั่งซื้อ #${shortId} · ${amount} refunded, order #${shortId}`;
     try {
@@ -3610,12 +3619,23 @@ export async function sendOrderCancelledSellerNotification(sellerId: string, d: 
     const shortId = d.orderId.slice(0, 8).toUpperCase();
     const amount = `฿${Math.round(d.amountThb).toLocaleString()}`;
     const what = d.itemName ? ` (${d.itemName}${(d.itemCount ?? 1) > 1 ? ` +${(d.itemCount ?? 1) - 1}` : ''})` : '';
+    const bySeller = d.reason === 'seller_cancel';
     const whyTh = d.reason === 'auto_unshipped'
         ? `เพราะไม่ได้จัดส่งภายใน ${AUTO_CANCEL_AFTER_DAYS} วันหลังผู้ซื้อชำระเงิน`
+        : bySeller ? 'ตามที่คุณแจ้งว่าส่งไม่ได้'
         : d.reason === 'buyer_cancel' ? `ผู้ซื้อขอยกเลิกเพราะยังไม่ได้จัดส่งหลังผ่านไป ${BUYER_CANCEL_AFTER_DAYS} วัน` : 'โดยทีมงาน Cardstreet';
     const whyEn = d.reason === 'auto_unshipped'
         ? `because it was not shipped within ${AUTO_CANCEL_AFTER_DAYS} days of payment`
+        : bySeller ? 'as you asked'
         : d.reason === 'buyer_cancel' ? `because the buyer cancelled after ${BUYER_CANCEL_AFTER_DAYS} days without a shipment` : 'by the Cardstreet team';
+    // A seller who cancelled it themselves needs no lecture on shipping in
+    // time; what stops the next one is taking the other gone cards off sale.
+    const nextTh = bySeller
+        ? 'ประกาศขายของการ์ดใบนี้ถูกนำออกแล้ว ถ้ามีการ์ดใบอื่นที่ขายไปแล้วหรือไม่มีแล้ว กรุณานำออกจากร้านด้วย เพื่อไม่ให้ผู้ซื้อคนต่อไปต้องรอ'
+        : 'ถ้ายังมีการ์ดอยู่ ลงขายใหม่ได้จากคลังของคุณ ครั้งหน้า ส่งภายใน 2 วัน หรือกด "ส่งเอง" พร้อมเลขพัสดุทันทีที่ส่ง';
+    const nextEn = bySeller
+        ? 'Its listing has been taken down. If any other card in your shop has already sold or is no longer with you, please take it down too, so the next buyer is not left waiting.'
+        : 'If you still have the card, relist it from your vault. Next time, ship within 2 days, or tap "Send it myself" with the tracking number as soon as it leaves.';
     const title = `คำสั่งซื้อ #${shortId} ถูกยกเลิก · Order #${shortId} cancelled`;
     try {
         await courier.send.message({
@@ -3630,14 +3650,12 @@ export async function sendOrderCancelledSellerNotification(sellerId: string, d: 
                         {
                             text:
                                 `คำสั่งซื้อ #${shortId}${what} ถูกยกเลิก ${whyTh} เราคืนเงิน ${amount} ให้ผู้ซื้อจากยอดในบัญชี Stripe ของคุณแล้ว ` +
-                                'ค่าธรรมเนียม Cardstreet คืนไปพร้อมกัน ส่วนค่าธรรมเนียม Stripe ไม่คืน ถ้ายังมีการ์ดอยู่ ลงขายใหม่ได้จากคลังของคุณ ' +
-                                'ครั้งหน้า ส่งภายใน 2 วัน หรือกด "ส่งเองแล้ว" พร้อมเลขพัสดุทันทีที่ส่ง',
+                                `ค่าธรรมเนียม Cardstreet คืนไปพร้อมกัน ส่วนค่าธรรมเนียม Stripe ไม่คืน ${nextTh}`,
                         },
                         {
                             text:
                                 `Order #${shortId}${what} was cancelled ${whyEn}. We refunded ${amount} to the buyer from your Stripe balance. ` +
-                                'Our fee went back with it; Stripe keeps its processing fee. If you still have the card, relist it from your vault. ' +
-                                'Next time, ship within 2 days, or tap "Ship it myself" with the tracking number as soon as it leaves.',
+                                `Our fee went back with it; Stripe keeps its processing fee. ${nextEn}`,
                             muted: true,
                         },
                     ],

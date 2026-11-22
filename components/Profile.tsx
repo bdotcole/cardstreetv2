@@ -41,8 +41,8 @@ import { useBetaFeatures } from '@/lib/hooks/useBetaFeatures';
 import { getThumbnailUrl } from '@/lib/imageUtils';
 import OrderCardMeta from './OrderCardMeta';
 import { groupByTransferGroup, groupByParcel, countCheckouts, isAwaitingLabel, isUnscannedParcel, isPickupCancelled, isHandoffable, hasShippingLabel, handoffOf, parcelsByBuyer, isRealWaybill, sellerNetOf, buyerPaidOf, type ShipMethod } from '@/lib/orderGroups';
-import { ShipChoices, CourierSheet, ParcelHandoffNote, SendMyselfSheet, HandoffSummary, type PickupInfo, type RecipientInfo } from '@/components/ParcelHandoff';
-import { cardAddedToCollection, canReportOrder, canReviewOrder, shipByDate, canBuyerCancelUnshipped, isUnshippedOrder, buyerCancelDate } from '@/lib/orderDisputes';
+import { ShipChoices, CourierSheet, ParcelHandoffNote, SendMyselfSheet, HandoffSummary, CantSendSheet, type PickupInfo, type RecipientInfo, type CantSendItem } from '@/components/ParcelHandoff';
+import { cardAddedToCollection, canReportOrder, canReviewOrder, shipByDate, canBuyerCancelUnshipped, isUnshippedOrder, buyerCancelDate, canSellerCancel, type SellerCancelReason } from '@/lib/orderDisputes';
 import ReviewSheet from '@/components/ReviewSheet';
 import ReportProblemSheet from '@/components/ReportProblemSheet';
 import { useOfferBadge } from '@/lib/hooks/useOfferBadge';
@@ -1004,6 +1004,46 @@ const Profile: React.FC<ProfileProps> = ({ user, rewardsFrame, onNavigatePartner
       showToast(t('parcel.sendMyselfFailed'), 'error');
     } finally {
       setSendBusy(false);
+    }
+  };
+
+  // Can't send this order (components/ParcelHandoff CantSendSheet): the card
+  // sold somewhere else, is lost or damaged. /api/orders/seller-cancel refunds
+  // the buyer at once and takes the listing down; the sheet stays open as the
+  // receipt (`cantSendDone`) and asks whether anything else is already gone.
+  const [cantSendSheet, setCantSendSheet] = useState<{ items: CantSendItem[] } | null>(null);
+  const [cantSendBusy, setCantSendBusy] = useState(false);
+  const [cantSendDone, setCantSendDone] = useState<{ amountThb: number } | null>(null);
+  const cantSend = async (orderIds: string[], reason: SellerCancelReason) => {
+    setCantSendBusy(true);
+    try {
+      const res = await fetch('/api/orders/seller-cancel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ orderIds, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(
+          t(data?.code === 'NOT_UNSHIPPED' ? 'parcel.cantSendAlreadyLeft'
+            : data?.code === 'AUCTION_ORDER' ? 'parcel.cantSendAuction'
+            : 'parcel.cantSendFailed'),
+          'error',
+        );
+        // The order moved under the sheet (shipped, or already cancelled):
+        // show the list as it is now.
+        if (res.status === 409) { setCantSendSheet(null); await fetchShipments(); }
+        return;
+      }
+      setCantSendDone({ amountThb: Number(data?.amountThb) || 0 });
+      if (Array.isArray(data?.failed) && data.failed.length > 0) showToast(t('parcel.cantSendPartial'), 'error');
+      await fetchShipments();
+    } catch (err) {
+      console.error('Seller cancel failed:', err);
+      showToast(t('parcel.cantSendFailed'), 'error');
+    } finally {
+      setCantSendBusy(false);
     }
   };
 
@@ -2588,6 +2628,9 @@ const Profile: React.FC<ProfileProps> = ({ user, rewardsFrame, onNavigatePartner
                         // flagged in the header so it is not missed in a long list.
                         const courierCancelled = !isBreakOrder && isRealWaybill(pno) && group.every(isUnscannedParcel)
                           && isPickupCancelled(group.map((o) => o.shipping_labels?.[0]));
+                        // Cards the seller may still cancel and refund themselves
+                        // (lib/orderDisputes canSellerCancel): nothing has left yet.
+                        const cancellable = group.filter((o) => canSellerCancel(o, o.shipping_labels?.[0]));
                         const statusLine = (
                           <p className={`font-bold text-sm mt-1 ${isDeliveredCard ? 'text-brand-green' : 'text-brand-orange'}`}>
                             {/* 'completed' reads "Delivered" here — in a shipping
@@ -2855,6 +2898,33 @@ const Profile: React.FC<ProfileProps> = ({ user, rewardsFrame, onNavigatePartner
                               className="w-full h-10 flex items-center justify-center gap-2 bg-brand-cyan/10 text-brand-cyan border border-brand-cyan/20 font-bold rounded-xl text-xs uppercase tracking-widest hover:bg-brand-cyan/20 transition-colors">
                               <MapPin className="w-3.5 h-3.5" />
                               {t('profile.trackOrder')}
+                            </button>
+                          )}
+                          {/* The way out for a card that is gone (sold somewhere
+                              else, lost, damaged): cancel and refund now, instead
+                              of the buyer waiting a week for a parcel that is not
+                              coming. Last and quiet, so it is never mistaken for
+                              a way to ship. */}
+                          {cancellable.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCantSendDone(null);
+                                setCantSendSheet({
+                                  items: cancellable.map((o) => {
+                                    const image = rowDisplayImage(o);
+                                    return {
+                                      id: o.id,
+                                      name: rowDisplayName(o, t, 'profile.cardOrder'),
+                                      image: image ? getThumbnailUrl(image) : null,
+                                      amount: buyerPaidOf(o),
+                                    };
+                                  }),
+                                });
+                              }}
+                              className="w-full text-center text-slate-500 hover:text-rose-300 text-xs font-bold underline underline-offset-2 py-1 transition-colors"
+                            >
+                              {t('parcel.cantSend')}
                             </button>
                           )}
                         </motion.div>
@@ -3308,6 +3378,15 @@ const Profile: React.FC<ProfileProps> = ({ user, rewardsFrame, onNavigatePartner
           busy={sendBusy}
           onClose={() => setSendSheet(null)}
           onSubmit={(carrier, trackingNumber) => sendMyself(sendSheet, carrier, trackingNumber)}
+        />
+      )}
+      {cantSendSheet && (
+        <CantSendSheet
+          items={cantSendSheet.items}
+          busy={cantSendBusy}
+          done={cantSendDone}
+          onSubmit={cantSend}
+          onClose={() => { setCantSendSheet(null); setCantSendDone(null); }}
         />
       )}
     </div>

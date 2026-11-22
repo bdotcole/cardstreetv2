@@ -5,6 +5,7 @@ import BodyPortal from './BodyPortal';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import { handoffOf, pickupBookedAt, isPickupCancelled, PICKUP_REBOOK_AFTER_MS, type HandoffFields } from '@/lib/orderGroups';
 import { CARRIERS, isByHand } from '@/lib/carriers';
+import { SELLER_CANCEL_REASONS, SELLER_CANCEL_REASON_KEYS, type SellerCancelReason } from '@/lib/orderDisputes';
 
 /**
  * How a seller's parcel leaves, for both shells (mobile Pending Shipments in
@@ -25,6 +26,10 @@ import { CARRIERS, isByHand } from '@/lib/carriers';
  * after one was made and never used (handOffParcel: a cancelled courier, a
  * legacy drop-off label); the seller sees one action either way, always with
  * the buyer's details, and HandoffSummary shows what they told us.
+ *
+ * A seller who cannot send it at all (the card sold somewhere else, is lost
+ * or damaged) cancels and refunds it from CantSendSheet, a quiet link under
+ * the same card.
  */
 
 export interface PickupInfo {
@@ -380,6 +385,205 @@ export function SendMyselfSheet({ busy, onSubmit, onClose, recipient = null, lab
                 >
                     {busy ? t('parcel.sendMyselfBusy') : t('parcel.sendMyselfConfirm')}
                 </button>
+            </form>
+        </div>
+        </BodyPortal>
+    );
+}
+
+/** One card in the Can't send sheet. */
+export interface CantSendItem {
+    id: string;
+    name: string;
+    image: string | null;
+    /** What the buyer paid for it (lib/orderGroups buyerPaidOf): the refund. */
+    amount: number;
+}
+
+const baht = (n: number) => `฿${Math.round(n).toLocaleString()}`;
+
+/**
+ * Can't send this order: the card sold somewhere else, is lost or damaged.
+ * The seller picks the cards they cannot send (one card: nothing to pick) and
+ * why, sees what goes back to the buyer and what it costs them, and confirms;
+ * the caller posts to /api/orders/seller-cancel, which refunds at once. With
+ * `done` set the sheet becomes the receipt and asks the question that stops
+ * the next one: is anything else in the shop already gone?
+ *
+ * Until 2026-11-22 a seller could not do this at all; they wrote to us, or
+ * said nothing and the buyer waited a week for the refund.
+ */
+export function CantSendSheet({ items, busy, done, onSubmit, onClose, onCheckListings }: {
+    items: CantSendItem[];
+    busy: boolean;
+    /** The refund went through: what went back to the buyer. */
+    done: { amountThb: number } | null;
+    onSubmit: (orderIds: string[], reason: SellerCancelReason) => void;
+    onClose: () => void;
+    /** Opens the seller's listings (desktop). Phones are told where to look. */
+    onCheckListings?: () => void;
+}) {
+    const { t } = useTranslation();
+    const single = items.length === 1;
+    const [picked, setPicked] = React.useState<string[]>(single ? [items[0].id] : []);
+    const [reason, setReason] = React.useState<SellerCancelReason | null>(null);
+    const refund = items.filter((i) => picked.includes(i.id)).reduce((sum, i) => sum + i.amount, 0);
+    const canSubmit = picked.length > 0 && reason !== null && !busy;
+    const toggle = (id: string) => setPicked((prev) => (prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id]));
+    const thumb = (item: CantSendItem) => (
+        <span className="w-10 h-10 rounded-lg bg-slate-800 overflow-hidden flex-shrink-0">
+            {item.image && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={item.image} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+            )}
+        </span>
+    );
+
+    return (
+        <BodyPortal>
+        <div
+            className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center p-4 bg-brand-darker/90 backdrop-blur-sm"
+            style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))', paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))' }}
+            onClick={busy ? undefined : onClose}
+        >
+            <form
+                className="w-full max-w-sm max-h-full overflow-y-auto glass rounded-3xl p-6 border border-white/10 relative bg-slate-900 space-y-4"
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    if (canSubmit && reason) onSubmit(picked, reason);
+                }}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="cant-send-title"
+            >
+                <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 to-amber-400"></div>
+                <div className="flex justify-between items-start gap-3">
+                    <h3 id="cant-send-title" className="text-lg font-black text-white leading-tight">
+                        {t(done ? 'parcel.cantSendDoneTitle' : 'parcel.cantSendTitle')}
+                    </h3>
+                    <button type="button" onClick={onClose} disabled={busy} aria-label={t('orderActions.cancel')} className="w-8 h-8 flex-shrink-0 rounded-full bg-white/5 flex items-center justify-center hover:bg-white/10 transition-colors">
+                        <i className="fa-solid fa-xmark text-slate-400"></i>
+                    </button>
+                </div>
+
+                {done ? (
+                    <>
+                        <p className="text-slate-300 text-sm leading-relaxed flex gap-2">
+                            <i className="fa-solid fa-circle-check text-brand-green mt-0.5"></i>
+                            <span>{t('parcel.cantSendDoneBody').replace('{amount}', baht(done.amountThb))}</span>
+                        </p>
+                        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 space-y-1">
+                            <p className="text-amber-200 text-sm font-bold leading-relaxed">{t('parcel.cantSendDoneNudge')}</p>
+                            {!onCheckListings && (
+                                <p className="text-amber-200/70 text-xs leading-relaxed">{t('parcel.cantSendDoneVault')}</p>
+                            )}
+                        </div>
+                        {onCheckListings && (
+                            <button
+                                type="button"
+                                onClick={onCheckListings}
+                                className="w-full h-11 rounded-xl bg-brand-cyan text-black font-bold text-sm hover:bg-brand-cyan/90 transition-colors"
+                            >
+                                {t('parcel.cantSendCheckListings')}
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className={onCheckListings
+                                ? 'w-full text-center text-slate-400 hover:text-white text-xs font-bold underline underline-offset-2'
+                                : 'w-full h-11 rounded-xl bg-white/10 text-white font-bold text-sm hover:bg-white/15 transition-colors'}
+                        >
+                            {t('parcel.cantSendDone')}
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <p className="text-slate-300 text-sm leading-relaxed">{t('parcel.cantSendIntro')}</p>
+
+                        {single ? (
+                            <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+                                {thumb(items[0])}
+                                <span className="min-w-0 flex-1 text-sm text-white font-semibold truncate">{items[0].name}</span>
+                                <span className="text-sm text-slate-300 font-bold flex-shrink-0">{baht(items[0].amount)}</span>
+                            </div>
+                        ) : (
+                            <div className="space-y-2">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{t('parcel.cantSendPick')}</p>
+                                {items.map((item) => {
+                                    const on = picked.includes(item.id);
+                                    return (
+                                        <label
+                                            key={item.id}
+                                            className={`flex items-center gap-3 rounded-xl border p-3 cursor-pointer transition-colors ${
+                                                on ? 'border-rose-400/40 bg-rose-500/10' : 'border-white/10 bg-white/5 hover:bg-white/10'
+                                            }`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={on}
+                                                onChange={() => toggle(item.id)}
+                                                disabled={busy}
+                                                className="w-4 h-4 accent-rose-400 flex-shrink-0"
+                                            />
+                                            {thumb(item)}
+                                            <span className="min-w-0 flex-1 text-sm text-white font-semibold truncate">{item.name}</span>
+                                            <span className="text-sm text-slate-300 font-bold flex-shrink-0">{baht(item.amount)}</span>
+                                        </label>
+                                    );
+                                })}
+                                <p className="text-slate-500 text-xs leading-relaxed">{t('parcel.cantSendPickHint')}</p>
+                            </div>
+                        )}
+
+                        <div className="space-y-2">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{t('parcel.cantSendReasonLabel')}</p>
+                            <div className="flex flex-wrap gap-2">
+                                {SELLER_CANCEL_REASONS.map((r) => (
+                                    <button
+                                        key={r}
+                                        type="button"
+                                        onClick={() => setReason(r)}
+                                        disabled={busy}
+                                        aria-pressed={reason === r}
+                                        className={`h-8 px-3 rounded-full border text-xs font-bold transition-colors ${
+                                            reason === r
+                                                ? 'bg-rose-500/20 border-rose-400/40 text-rose-200'
+                                                : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                                        }`}
+                                    >
+                                        {t(SELLER_CANCEL_REASON_KEYS[r])}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="rounded-xl bg-black/30 border border-white/5 px-3 py-2.5 space-y-1">
+                            <div className="flex items-baseline justify-between gap-3">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{t('parcel.cantSendRefundLabel')}</p>
+                                <p className="text-white text-base font-black">{baht(refund)}</p>
+                            </div>
+                            <p className="text-slate-400 text-xs leading-relaxed">{t('parcel.cantSendMoney')}</p>
+                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={!canSubmit}
+                            className="w-full h-11 rounded-xl bg-rose-500 text-white font-bold text-sm hover:bg-rose-400 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                            {busy ? t('parcel.cantSendBusy') : t('parcel.cantSendConfirm').replace('{amount}', baht(refund))}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            disabled={busy}
+                            className="w-full text-center text-slate-400 hover:text-white text-xs font-bold underline underline-offset-2"
+                        >
+                            {t('parcel.cantSendKeep')}
+                        </button>
+                    </>
+                )}
             </form>
         </div>
         </BodyPortal>

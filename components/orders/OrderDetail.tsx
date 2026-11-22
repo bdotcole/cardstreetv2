@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import { getThumbnailUrl } from '@/lib/imageUtils';
 import { formatTHB } from '@/lib/currency';
-import { cardAddedToCollection, canReportOrder, canReviewOrder, shipByDate } from '@/lib/orderDisputes';
+import { cardAddedToCollection, canReportOrder, canReviewOrder, shipByDate, UNSHIPPED_STATUSES } from '@/lib/orderDisputes';
 import { CHAT_OPEN_EVENT, type ChatOpenDetail } from '@/lib/chat';
 import ReviewSheet, { type OrderReview } from '@/components/ReviewSheet';
 import ReportProblemSheet from '@/components/ReportProblemSheet';
@@ -384,6 +384,11 @@ export default function OrderDetail({ order, role, orderId, signedOut, variant =
     const promoteShopping = !showConfirm && (showInCollection || showCollectionPending);
     const showPrintLabel = isSeller && !order.isBreakOrder && SHIPPABLE.has(order.status);
     const showCreateLabel = isSeller && !order.isBreakOrder && order.status === 'paid';
+    // A seller who cannot send the card (sold somewhere else, lost, damaged)
+    // cancels and refunds it on the parcel card, beside the ship choices
+    // (components/ParcelHandoff CantSendSheet); the sold email and the ship
+    // reminders land on this page, so the way there has to be here too.
+    const showCantSend = isSeller && !order.isBreakOrder && UNSHIPPED_STATUSES.includes(order.status);
 
     const confirmDelivery = async () => {
         if (confirmBusy) return;
@@ -519,6 +524,15 @@ export default function OrderDetail({ order, role, orderId, signedOut, variant =
             className="w-full text-center text-slate-400 hover:text-rose-300 text-xs font-bold uppercase tracking-wider py-2 transition-colors"
         >
             {t('orderActions.reportProblem')}
+        </button>
+    );
+
+    const cantSendLink = showCantSend && (
+        <button
+            onClick={goCreateLabel}
+            className="w-full text-center text-slate-500 hover:text-rose-300 text-xs font-bold underline underline-offset-2 py-1 transition-colors"
+        >
+            {t('parcel.cantSend')}
         </button>
     );
 
@@ -729,6 +743,7 @@ export default function OrderDetail({ order, role, orderId, signedOut, variant =
                                 )}
                             </section>
                         )}
+                        {cantSendLink}
 
                         <div className="flex flex-col gap-2">
                             {isBuyer && !(promoteShopping && !showConfirm) && (
@@ -860,6 +875,7 @@ export default function OrderDetail({ order, role, orderId, signedOut, variant =
                             {t('parcel.shipThis')}
                         </button>
                     )}
+                    {cantSendLink}
                     {labelError && <p className="text-xs text-rose-300 text-center">{labelError}</p>}
 
                     {/* Buyer: confirm, review, report. The report window and the
