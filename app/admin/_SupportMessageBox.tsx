@@ -10,15 +10,17 @@ import { CHAT_MAX_CHARS } from '@/lib/chat'
 // order reference already typed: a support chat has no order attached, and a
 // seller with several open sales cannot tell which one "your order" means.
 
-export function SupportMessageBox({ toUserId, toName, prefix, onSent, onClose }: {
+export function SupportMessageBox({ toUserId, toName, prefix, initialBody, onSent, onClose }: {
     toUserId: string
     toName: string
     /** Typed into the box on open, e.g. "Order #D15B78DB (Raikou): ". */
     prefix?: string
+    /** A whole drafted message to open with instead of the bare prefix (a reply Claude drafted). */
+    initialBody?: string
     onSent?: () => void
     onClose: () => void
 }) {
-    const [body, setBody] = useState(prefix ?? '')
+    const [body, setBody] = useState(initialBody?.trim() ? initialBody : prefix ?? '')
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [sentThread, setSentThread] = useState<string | null>(null)

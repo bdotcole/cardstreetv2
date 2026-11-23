@@ -18,7 +18,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/adminAuth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { parseOrderQuery, worstTone, type AdminOrderListItem } from '@/lib/adminOrders'
-import { attentionOrders, loadCheckoutSizes, loadPeople, recentOrders, searchOrders, toListItem } from '@/lib/adminOrders.server'
+import { attentionOrders, loadCheckoutSizes, loadLastActive, loadPeople, recentOrders, searchOrders, toListItem } from '@/lib/adminOrders.server'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,8 +39,16 @@ export async function GET(request: NextRequest) {
                 ? await recentOrders(admin)
                 : await attentionOrders(admin, now)
 
-        const [people, sizes] = await Promise.all([loadPeople(admin, rows), loadCheckoutSizes(admin, rows)])
-        let items: AdminOrderListItem[] = rows.map(r => toListItem(r, people, sizes, now))
+        const [people, sizes, lastActive] = await Promise.all([
+            loadPeople(admin, rows),
+            loadCheckoutSizes(admin, rows),
+            // "Seller last in app" on each row: whether they have even seen the sale.
+            loadLastActive(admin, rows.map(r => r.seller_id)),
+        ])
+        let items: AdminOrderListItem[] = rows.map(r => ({
+            ...toListItem(r, people, sizes, now),
+            sellerLastActiveAt: r.seller_id ? lastActive.get(r.seller_id) ?? null : null,
+        }))
 
         if (view === 'attention') {
             const rank = { red: 0, amber: 1, slate: 2 }

@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
     FLAG_TONE_CLASS, ORDER_STATUS_TONE, flashTrackingUrl, personName, statusLabel,
-    type AdminContact, type AdminOrderDetail,
+    type AdminContact, type AdminOrderDetail, type AdminOrderThread, type LiveMoney, type LiveNotices, type LiveTracking,
+    type OrderLive, type SellerActivity,
 } from '@/lib/adminOrders'
+import { BY_HAND_CARRIER_ID, CARRIERS, publicTrackingUrl } from '@/lib/carriers'
 import { Spinner, StatusChip, initials } from '../inbox/_parts'
 import { SupportMessageBox } from '../_SupportMessageBox'
+import { CaseBrief } from '../_CaseBrief'
 
 // One order for the support team: what was bought, where the parcel is, who
 // the buyer and seller are and how to reach them, and every ticket or chat
@@ -19,7 +22,21 @@ import { SupportMessageBox } from '../_SupportMessageBox'
 // bans on User Reports), each one a link away.
 
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : null)
+const fmtDay = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : null)
 const baht = (n: number) => `฿${Math.round(n).toLocaleString()}`
+
+/** "3 hours ago", "yesterday", "5 days ago": how stale a last-seen time is, at a glance. */
+function ago(iso: string | null | undefined): string | null {
+    if (!iso) return null
+    const hours = Math.floor((Date.now() - Date.parse(iso)) / 3600e3)
+    if (hours < 1) return 'within the hour'
+    if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`
+    const days = Math.floor(hours / 24)
+    return days === 1 ? 'yesterday' : `${days} days ago`
+}
+
+const UNSCANNED_LABELS = ['created', 'awaiting_manual', 'pending']
+const IN_FLIGHT = ['shipped', 'in_transit', 'out_for_delivery']
 
 // Statuses lib/orderRefunds accepts from an admin: paid through delivered,
 // and a disputed order. Completed orders have released funds; pending ones
@@ -40,6 +57,23 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
     const [alreadyRefunded, setAlreadyRefunded] = useState(false)
     const [refundBusy, setRefundBusy] = useState(false)
     const [refundError, setRefundError] = useState<string | null>(null)
+    // Asked from the carrier, Stripe and Courier after the order is on screen.
+    const [live, setLive] = useState<OrderLive | null>(null)
+    const [liveFailed, setLiveFailed] = useState(false)
+    // A reply Claude drafted, handed to the buyer's or seller's message box.
+    const [prefill, setPrefill] = useState<{ to: 'buyer' | 'seller'; text: string; nonce: number } | null>(null)
+
+    const loadLive = useCallback(async (signal?: { cancelled: boolean }) => {
+        try {
+            const res = await fetch(`/api/admin/orders/${orderId}/live`, { cache: 'no-store' })
+            if (signal?.cancelled) return
+            if (!res.ok) { setLiveFailed(true); return }
+            const data = await res.json()
+            if (!signal?.cancelled) { setLive(data.live); setLiveFailed(false) }
+        } catch {
+            if (!signal?.cancelled) setLiveFailed(true)
+        }
+    }, [orderId])
 
     const load = useCallback(async (signal?: { cancelled: boolean }) => {
         try {
@@ -62,9 +96,14 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
         setError(null)
         setRefundOpen(false)
         setRefundError(null)
+        setLive(null)
+        setLiveFailed(false)
         void load(signal)
+        void loadLive(signal)
         return () => { signal.cancelled = true }
-    }, [orderId, load])
+    }, [orderId, load, loadLive])
+
+    const reloadAll = useCallback(async () => { await Promise.all([load(), loadLive()]) }, [load, loadLive])
 
     const submitRefund = async () => {
         if (!order || refundBusy) return
@@ -90,7 +129,7 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
             }
             setRefundOpen(false)
             setRefundNote('')
-            await load()
+            await reloadAll()
         } catch (e) {
             setRefundError(e instanceof Error ? e.message : 'Refund failed')
         } finally {
@@ -104,7 +143,20 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
     const parcel = order.parcel
     const waybill = parcel?.trackingNumber && !['PENDING', 'MANUAL', 'N/A'].includes(parcel.trackingNumber) ? parcel.trackingNumber : null
     const trackingNumber = parcel?.handoffTrackingNumber || waybill
-    const trackingUrl = parcel?.handoffTrackingNumber ? null : parcel?.trackingUrl ?? (waybill ? flashTrackingUrl(waybill) : null)
+    // A counter number has a public page too (the carrier's own, or 17TRACK's).
+    const trackingUrl = parcel?.handoffTrackingNumber
+        ? publicTrackingUrl(parcel.handoffCarrier, parcel.handoffTrackingNumber)
+        : parcel?.trackingUrl ?? (waybill ? flashTrackingUrl(waybill) : null)
+
+    // Mirrors POST /api/admin/orders/[id]/tracking: record how an unsent parcel
+    // left, or correct the number on one already sent.
+    const unscanned = !!parcel && !parcel.handedOffAt && (!parcel.labelStatus || UNSCANNED_LABELS.includes(parcel.labelStatus))
+    const canRecordTracking = !order.isBreakOrder && (
+        (['paid', 'processing'].includes(order.status) && !parcel?.trackingNumber)
+        || (order.status === 'label_generated' && unscanned && parcel?.trackingNumber !== 'PENDING')
+    )
+    const canCorrectTracking = !order.isBreakOrder && !!parcel?.handedOffAt && IN_FLIGHT.includes(order.status)
+    const threadWith = (id: string | null | undefined) => order.threads.find(t => t.personId === id) ?? null
 
     const neverPaid = !order.payment.paid
     const firstItem = order.items.find(i => i.orderId === order.id) ?? order.items[0]
@@ -209,6 +261,14 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
                 )}
             </div>
 
+            <CaseBrief
+                key={`brief:${order.id}`}
+                orderId={order.id}
+                onUseReply={(to, text) => { if (to === 'buyer' || to === 'seller') setPrefill({ to, text, nonce: Date.now() }) }}
+            />
+
+            <MoneyBlock money={live?.money ?? null} />
+
             {/* Problem report / refund / review */}
             {(order.dispute || order.refund || order.review) && (
                 <div className="glass rounded-2xl border border-white/10 p-4 space-y-2">
@@ -291,8 +351,19 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
 
             {/* People */}
             <div className="grid xl:grid-cols-2 gap-3">
-                <PersonCard role="Buyer" contact={order.buyerContact} fallbackName={personName(order.buyer)} addressLabel="Ships to" onShowAccount={onShowAccount} messagePrefix={messagePrefix} onMessageSent={load} />
-                <PersonCard role="Seller" contact={order.sellerContact} fallbackName={personName(order.seller)} addressLabel="Pickup address" onShowAccount={onShowAccount} messagePrefix={messagePrefix} onMessageSent={load} />
+                <PersonCard
+                    role="Buyer" contact={order.buyerContact} fallbackName={personName(order.buyer)} addressLabel="Ships to"
+                    onShowAccount={onShowAccount} messagePrefix={messagePrefix} onMessageSent={load}
+                    thread={threadWith(order.buyer?.id)} notices={live?.buyerNotices ?? null} noticesPending={!live && !liveFailed}
+                    prefill={prefill?.to === 'buyer' ? prefill : null}
+                />
+                <PersonCard
+                    role="Seller" contact={order.sellerContact} fallbackName={personName(order.seller)} addressLabel="Pickup address"
+                    onShowAccount={onShowAccount} messagePrefix={messagePrefix} onMessageSent={load}
+                    thread={threadWith(order.seller?.id)} notices={live?.sellerNotices ?? null} noticesPending={!live && !liveFailed}
+                    activity={order.sellerActivity} waitingOnSeller={['paid', 'processing', 'label_generated'].includes(order.status)}
+                    prefill={prefill?.to === 'seller' ? prefill : null}
+                />
             </div>
 
             {/* Parcel + timeline */}
@@ -324,12 +395,23 @@ export function OrderPane({ orderId, onOpenOrder, onShowAccount }: {
                                         : parcel.pickupStatus === 'scheduled' ? 'Courier booked'
                                             : parcel.pickupStatus === 'manual' ? 'No courier (manual)'
                                                 : parcel.pickupStatus} />}
-                            {parcel.labelUrl && (
+                            {parcel.labelUrl && parcel.labelUrl !== 'N/A' && (
                                 <a href={parcel.labelUrl} target="_blank" rel="noopener noreferrer" className="inline-block text-[11px] font-bold text-brand-cyan hover:underline">
                                     <i className="fa-solid fa-file-pdf mr-1" />Label PDF
                                 </a>
                             )}
                         </div>
+                    )}
+                    <CarrierNow tracking={live?.tracking ?? null} pending={!live && !liveFailed} failed={liveFailed} hasParcel={!!parcel} />
+                    {(canRecordTracking || canCorrectTracking) && (
+                        <TrackingEntry
+                            key={`${order.id}:${parcel?.handoffTrackingNumber ?? ''}`}
+                            orderId={order.id}
+                            mode={canCorrectTracking ? 'correct' : 'record'}
+                            current={canCorrectTracking ? { carrier: parcel?.handoffCarrier ?? null, number: parcel?.handoffTrackingNumber ?? null } : null}
+                            parcelSize={order.items.length}
+                            onSaved={reloadAll}
+                        />
                     )}
                 </div>
 
@@ -407,7 +489,7 @@ function contactLine(c: AdminContact | null): string {
     return bits.join(' · ')
 }
 
-function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, messagePrefix, onMessageSent }: {
+function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, messagePrefix, onMessageSent, thread, notices, noticesPending, activity, waitingOnSeller, prefill }: {
     role: string
     contact: AdminContact | null
     fallbackName: string
@@ -415,8 +497,19 @@ function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, 
     onShowAccount?: (userId: string) => void
     messagePrefix: string
     onMessageSent: () => void
+    /** The support shop's chat with them, for "did they read our last message". */
+    thread: AdminOrderThread | null
+    notices: LiveNotices | null
+    noticesPending: boolean
+    /** Seller only. */
+    activity?: SellerActivity | null
+    /** The order is still waiting on the seller to send it. */
+    waitingOnSeller?: boolean
+    /** A drafted message to open the box with. */
+    prefill: { text: string; nonce: number } | null
 }) {
     const [composing, setComposing] = useState(false)
+    useEffect(() => { if (prefill) setComposing(true) }, [prefill])
     const name = contact?.display_name?.trim() || contact?.username || fallbackName
     const banned = !!contact?.bannedAt
     const chatBanned = contact?.chatBannedUntil ? Date.parse(contact.chatBannedUntil) > Date.now() || contact.chatBannedUntil === 'infinity' : false
@@ -446,6 +539,10 @@ function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, 
                                     ? <Chip tone="amber">{contact.stripe.detailsSubmitted ? 'Stripe reviewing' : 'Stripe setup unfinished'}</Chip>
                                     : <Chip tone="slate">No Stripe account</Chip>
                         )}
+                        {contact?.pushEnabled === false && <Chip tone="amber">No push</Chip>}
+                        {contact?.emailKind === 'apple_relay'
+                            ? <Chip tone="red">Email bounces (Apple relay)</Chip>
+                            : notices?.emailFailing ? <Chip tone="red">Email bouncing</Chip> : null}
                     </div>
                 </div>
             </div>
@@ -464,6 +561,13 @@ function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, 
                         {contact.address && <CopyButton text={contact.address} compact />}
                     </div>
                 </div>
+            )}
+
+            {contact && (
+                <PersonFacts
+                    role={role} contact={contact} thread={thread} notices={notices} noticesPending={noticesPending}
+                    activity={activity ?? null} waitingOnSeller={!!waitingOnSeller}
+                />
             )}
 
             {contact && (
@@ -492,13 +596,243 @@ function PersonCard({ role, contact, fallbackName, addressLabel, onShowAccount, 
             )}
             {contact && composing && (
                 <SupportMessageBox
+                    key={prefill?.nonce ?? 'box'}
                     toUserId={contact.id}
                     toName={name}
                     prefix={messagePrefix}
+                    initialBody={prefill?.text}
                     onSent={onMessageSent}
                     onClose={() => setComposing(false)}
                 />
             )}
+        </div>
+    )
+}
+
+/**
+ * Is this person there, and can we reach them? Last time the app saw them,
+ * whether they opened our last support chat, a seller's record, and what
+ * became of the last notices we sent. These are what decide between chasing
+ * a seller and refunding the buyer.
+ */
+function PersonFacts({ role, contact, thread, notices, noticesPending, activity, waitingOnSeller }: {
+    role: string
+    contact: AdminContact
+    thread: AdminOrderThread | null
+    notices: LiveNotices | null
+    noticesPending: boolean
+    activity: SellerActivity | null
+    waitingOnSeller: boolean
+}) {
+    const lastSeen = contact.lastActiveAt
+    const goneSinceSale = waitingOnSeller && activity?.activeSinceSale === false
+    const emailBad = contact.emailKind !== 'ok' || notices?.emailFailing === true
+    const noPush = contact.pushEnabled === false
+    const reach = noPush && emailBad
+        ? { tone: 'text-rose-300', text: `Nothing we send notifies them: no push token, and ${contact.emailKind === 'none' ? 'no email on file' : 'email to this address bounces'}. A support chat is seen only when they open the app.` }
+        : contact.emailKind === 'apple_relay'
+            ? { tone: 'text-amber-300', text: 'Email to this Apple relay address bounces; push still reaches them.' }
+            : notices?.emailFailing
+                ? { tone: 'text-amber-300', text: 'Our recent emails to them failed; push still reaches them.' }
+                : noPush
+                    ? { tone: 'text-slate-400', text: 'No push token: they are reached by email only.' }
+                    : null
+
+    const chatRead = thread?.lastFromSupport && thread.lastMessageAt
+        ? (thread.theirLastReadAt && Date.parse(thread.theirLastReadAt) >= Date.parse(thread.lastMessageAt)
+            ? { tone: 'text-slate-300', text: `Read our last support chat ${fmt(thread.theirLastReadAt)}` }
+            : { tone: 'text-amber-300', text: `Has not opened our last support chat (sent ${fmt(thread.lastMessageAt)})` })
+        : thread?.lastFromSupport === false && thread.lastMessageAt
+            ? { tone: thread.unread ? 'text-brand-cyan' : 'text-slate-300', text: `They wrote last in the support chat, ${fmt(thread.lastMessageAt)}${thread.unread ? ' (unanswered)' : ''}` }
+            : null
+
+    const r = activity?.record
+    return (
+        <div className="rounded-xl bg-white/[0.03] border border-white/5 px-3 py-2.5 space-y-1.5">
+            <p className="text-xs">
+                <span className="text-slate-500">Last in the app: </span>
+                {lastSeen
+                    ? <span className={goneSinceSale ? 'text-rose-300 font-bold' : 'text-slate-300'}>{ago(lastSeen)} ({fmtDay(lastSeen)}){goneSinceSale ? ', not since this sale' : ''}</span>
+                    : <span className="text-slate-600">never recorded</span>}
+            </p>
+            {r && (
+                <p className="text-xs text-slate-300">
+                    <span className="text-slate-500">As a seller: </span>
+                    {r.completed} delivered · {r.inTransit} on the way · <span className={r.waiting > 0 ? 'text-amber-300' : ''}>{r.waiting} waiting to ship</span> · <span className={r.cancelled > 0 ? 'text-rose-300' : ''}>{r.cancelled} cancelled after payment</span>
+                    {activity && activity.unshippedCancels > 0 ? ` · ${activity.unshippedCancels} refunded for not shipping` : ''}
+                </p>
+            )}
+            {chatRead && <p className={`text-xs ${chatRead.tone}`}>{chatRead.text}</p>}
+            {reach && <p className={`text-xs ${reach.tone}`}><i className="fa-solid fa-triangle-exclamation mr-1.5" />{reach.text}</p>}
+            {noticesPending ? (
+                <p className="text-[11px] text-slate-600">Checking what reached the {role.toLowerCase()}…</p>
+            ) : notices?.error ? (
+                <p className="text-[11px] text-slate-600">{notices.error}</p>
+            ) : notices && notices.recent.length > 0 ? (
+                <div className="pt-0.5 space-y-0.5">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Last notices we sent</p>
+                    {notices.recent.slice(0, 4).map(n => (
+                        <p key={`${n.at}:${n.subject ?? n.channels}`} className="text-[11px] flex gap-2">
+                            <span className="text-slate-500 shrink-0">{new Date(n.at).toLocaleDateString([], { day: 'numeric', month: 'short' })}</span>
+                            <span className="text-slate-400 truncate flex-1">{n.subject ?? `(${n.channels})`}</span>
+                            <span className={`shrink-0 font-bold ${n.failed ? 'text-rose-300' : 'text-emerald-300/80'}`}>{n.failed ? 'did not arrive' : n.status.toLowerCase()}</span>
+                        </p>
+                    ))}
+                </div>
+            ) : notices?.checked ? (
+                <p className="text-[11px] text-slate-600">No notices on record for them.</p>
+            ) : null}
+        </div>
+    )
+}
+
+/** Stripe's view of the payment, shown only when there is something to say. */
+function MoneyBlock({ money }: { money: LiveMoney | null }) {
+    if (!money) return null
+    if (!money.mismatch && money.refunds.length === 0 && !money.error) return null
+    return (
+        <div className="glass rounded-2xl border border-white/10 p-4 space-y-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Money in Stripe, checked just now</p>
+            {money.mismatch && (
+                <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 px-3 py-2.5">
+                    <p className="text-xs text-rose-200"><i className="fa-solid fa-triangle-exclamation mr-1.5" />{money.mismatch}</p>
+                </div>
+            )}
+            {money.refunds.map(r => (
+                <div key={r.id} className="text-xs space-y-0.5">
+                    <p className="text-slate-200">
+                        Refund of {baht(r.amountThb)} · <span className={r.status === 'succeeded' ? 'text-emerald-300' : r.waitingOnBuyer ? 'text-amber-300' : 'text-slate-300'}>
+                            {r.waitingOnBuyer ? 'waiting on the buyer' : r.status.replace(/_/g, ' ')}
+                        </span> · {fmtDay(r.createdAt)}
+                    </p>
+                    {r.waitingOnBuyer && (
+                        <p className="text-slate-400 leading-relaxed">
+                            A PromptPay payment cannot be sent back on its own: Stripe emailed the buyer a form for their bank details{r.emailSentAt ? ` (last sent ${fmtDay(r.emailSentAt)})` : ''} and pays once it is filled in.
+                            {r.expiresAt ? ` If it is not, the refund lapses on ${fmtDay(r.expiresAt)} and the money returns to the seller.` : ''}
+                        </p>
+                    )}
+                    {r.reference && <CopyLine label="Bank reference (ARN)" value={r.reference} mono />}
+                </div>
+            ))}
+            {money.refunds.length > 0 && money.feeRefunded !== null && (
+                <p className="text-[11px] text-slate-500">Our fee was {money.feeRefunded ? 'returned to the seller with the refund' : 'not returned to the seller'}.</p>
+            )}
+            {money.error && <p className="text-[11px] text-slate-500">{money.error}</p>}
+        </div>
+    )
+}
+
+/** The carrier's own latest word on the parcel, under what our rows say. */
+function CarrierNow({ tracking, pending, failed, hasParcel }: { tracking: LiveTracking | null; pending: boolean; failed: boolean; hasParcel: boolean }) {
+    if (pending) return hasParcel ? <p className="text-[11px] text-slate-600">Asking the carrier…</p> : null
+    if (failed || !tracking) return hasParcel ? <p className="text-[11px] text-slate-600">Could not ask the carrier just now.</p> : null
+    if (!tracking.status && !tracking.lastEvent && !tracking.note) return null
+    if (!hasParcel) return null
+    const delivered = /deliver/i.test(tracking.status ?? '') && !/fail/i.test(tracking.status ?? '')
+    return (
+        <div className="rounded-xl bg-white/[0.03] border border-white/5 px-3 py-2.5 space-y-1">
+            <p className="text-[10px] font-bold uppercase text-slate-500">
+                {tracking.source === 'flash' ? 'Flash says, just now' : tracking.source === '17track' ? 'Carrier says (17TRACK), just now' : 'Carrier'}
+            </p>
+            {tracking.status && <p className={`text-sm font-bold ${delivered ? 'text-emerald-300' : 'text-slate-200'}`}>{tracking.status}</p>}
+            {tracking.lastEvent && (
+                <p className="text-xs text-slate-400 leading-relaxed">
+                    {tracking.lastEvent.at ? `${fmt(tracking.lastEvent.at)}: ` : ''}{tracking.lastEvent.text}
+                    {tracking.lastEvent.location ? ` (${tracking.lastEvent.location})` : ''}
+                </p>
+            )}
+            {tracking.note && <p className="text-[11px] text-amber-300/90 leading-relaxed">{tracking.note}</p>}
+        </div>
+    )
+}
+
+/**
+ * Record, for the seller, how the parcel left (POST /api/admin/orders/[id]/tracking):
+ * the same thing their "Send it myself" button does, for when they send the
+ * number to us instead of entering it.
+ */
+function TrackingEntry({ orderId, mode, current, parcelSize, onSaved }: {
+    orderId: string
+    mode: 'record' | 'correct'
+    current: { carrier: string | null; number: string | null } | null
+    parcelSize: number
+    onSaved: () => Promise<void> | void
+}) {
+    const byHandName = CARRIERS.find(c => c.id === BY_HAND_CARRIER_ID)?.name ?? 'Delivered by hand'
+    const [open, setOpen] = useState(false)
+    const [carrier, setCarrier] = useState(CARRIERS.find(c => c.name === current?.carrier)?.name ?? CARRIERS[0].name)
+    const [number, setNumber] = useState('')
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState<string | null>(null)
+    const byHand = carrier === byHandName
+    const clean = number.replace(/\s+/g, '')
+
+    const save = async () => {
+        if (busy || (!clean && !byHand)) return
+        const what = byHand ? byHandName.toLowerCase() : `${carrier} ${clean}`
+        const message = mode === 'correct'
+            ? `Replace the tracking details with ${what}? The buyer is not notified again.`
+            : `Record this parcel as sent (${what})? ${parcelSize > 1 ? 'Every order in the parcel moves' : 'The order moves'} to Shipped and the buyer gets the usual shipped notification.`
+        if (!window.confirm(message)) return
+        setBusy(true)
+        setError(null)
+        try {
+            const res = await fetch(`/api/admin/orders/${orderId}/tracking`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ carrier, trackingNumber: byHand ? '' : clean }),
+            })
+            const data = await res.json().catch(() => ({}))
+            if (!res.ok) { setError(data?.error || `Could not save (${res.status})`); return }
+            setOpen(false)
+            setNumber('')
+            await onSaved()
+        } catch {
+            setError('Could not save. Check the connection and try again.')
+        } finally {
+            setBusy(false)
+        }
+    }
+
+    if (!open) {
+        return (
+            <button onClick={() => setOpen(true)} className="text-xs font-bold text-brand-cyan hover:underline">
+                <i className="fa-solid fa-barcode mr-1.5" />{mode === 'correct' ? 'Correct the tracking number' : 'The seller sent a tracking number? Enter it'}
+            </button>
+        )
+    }
+    return (
+        <div className="rounded-xl border border-brand-cyan/20 bg-black/20 p-3 space-y-2">
+            <p className="text-[10px] font-bold uppercase text-slate-500">
+                {mode === 'correct' ? 'Correct how this parcel was sent' : 'Record how the seller sent this parcel'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+                <select
+                    value={carrier}
+                    onChange={e => setCarrier(e.target.value)}
+                    aria-label="Carrier"
+                    className="h-9 rounded-lg bg-black/30 border border-white/10 px-2 text-xs text-slate-200 outline-none focus:border-brand-cyan/50"
+                >
+                    {CARRIERS.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                </select>
+                {!byHand && (
+                    <input
+                        value={number}
+                        onChange={e => setNumber(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save() } }}
+                        placeholder="Tracking number from the receipt"
+                        maxLength={70}
+                        className="h-9 flex-1 min-w-[12rem] rounded-lg bg-black/30 border border-white/10 px-3 text-sm font-mono text-white placeholder:text-slate-600 placeholder:font-sans outline-none focus:border-brand-cyan/50"
+                    />
+                )}
+            </div>
+            {error && <p className="text-xs text-rose-300">{error}</p>}
+            <div className="flex items-center gap-2">
+                <button onClick={save} disabled={busy || (!clean && !byHand)} className="h-8 px-4 rounded-lg bg-brand-cyan text-brand-darker text-xs font-black hover:brightness-110 transition disabled:opacity-40">
+                    {busy ? 'Saving…' : mode === 'correct' ? 'Save the correction' : 'Mark as sent'}
+                </button>
+                <button onClick={() => { setOpen(false); setError(null) }} disabled={busy} className="h-8 px-2 text-xs font-bold text-slate-400 hover:text-white transition">Cancel</button>
+            </div>
         </div>
     )
 }

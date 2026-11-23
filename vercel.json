@@ -127,6 +127,10 @@
             "schedule": "0 */6 * * *"
         },
         {
+            "path": "/api/cron/support-digest",
+            "schedule": "5 1 * * *"
+        },
+        {
             "path": "/api/cron/recompute-internal-prices",
             "schedule": "0 2 * * 1"
         },

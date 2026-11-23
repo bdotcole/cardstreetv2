@@ -3,6 +3,7 @@ import { createClient as createServerClient } from '@/lib/supabase/server'
 import { requireAdmin } from '@/lib/adminAuth'
 import { notifyCustomerOfReply } from '@/lib/supportEmail'
 import { NextResponse, after } from 'next/server'
+import { loadCheckoutSizes, loadPeople, ordersForTicket, toListItem } from '@/lib/adminOrders.server'
 
 // GET /api/admin/tickets/[id] — ticket + full message thread
 export async function GET(
@@ -46,7 +47,13 @@ export async function GET(
         .eq('dispute_ticket_id', id)
         .maybeSingle()
 
-    return NextResponse.json({ ticket, messages: messages ?? [], dispute: disputeRow ?? null })
+    // The orders the ticket names, with their status and parcel as they stand
+    // now: a cancellation request reads very differently once the parcel moved.
+    const orderRows = await ordersForTicket(supabase, ticket)
+    const [people, sizes] = await Promise.all([loadPeople(supabase, orderRows), loadCheckoutSizes(supabase, orderRows)])
+    const orders = orderRows.map(r => toListItem(r, people, sizes))
+
+    return NextResponse.json({ ticket, messages: messages ?? [], dispute: disputeRow ?? null, orders })
 }
 
 // PATCH /api/admin/tickets/[id] — update status and/or send an admin reply.

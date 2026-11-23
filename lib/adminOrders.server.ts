@@ -4,8 +4,8 @@ import { embedArray } from '@/lib/utils/embed'
 import { loadChatUsers } from '@/lib/supportChat.server'
 import { formatPickupAddress } from '@/lib/parcels'
 import {
-    OPEN_ORDER_STATUSES, UUID_RE, orderFlags, shortIdRange, shortOrderId,
-    type AdminContact, type AdminOrderItem, type AdminOrderListItem, type AdminParcel, type AdminPerson, type ParsedOrderQuery,
+    OPEN_ORDER_STATUSES, UUID_RE, isAppleRelayEmail, orderFlags, shortIdRange, shortOrderId,
+    type AdminContact, type AdminOrderItem, type AdminOrderListItem, type AdminParcel, type AdminPerson, type ParsedOrderQuery, type SellerActivity,
 } from '@/lib/adminOrders'
 
 // Server side of the admin order lookup: the orders query, the search legs
@@ -45,6 +45,9 @@ export interface LabelRow {
     label_url: string | null
     courier_tracking_url: string | null
     created_at: string | null
+    track17_status?: string | null
+    track17_checked_at?: string | null
+    track17_carrier?: number | null
 }
 
 /** `*` from orders plus the two embeds; the columns this code reads are typed. */
@@ -106,7 +109,14 @@ export function parcelOf(row: OrderRow): AdminParcel | null {
         labelUrl: l.label_url,
         trackingUrl: l.courier_tracking_url ?? null,
         labelCreatedAt: l.created_at,
+        carrierStatus: l.handed_off_at ? l.track17_status ?? null : null,
+        carrierCheckedAt: l.handed_off_at ? l.track17_checked_at ?? null : null,
     }
+}
+
+/** The order's label row as stored (the embed is an array on some reads). */
+export function labelOf(row: OrderRow): LabelRow | null {
+    return embedArray(row.shipping_labels)[0] ?? null
 }
 
 export function itemOf(row: OrderRow): AdminOrderItem {
@@ -280,7 +290,7 @@ export async function recentOrders(admin: Admin, limit = 60): Promise<OrderRow[]
 // ─── Contact details ─────────────────────────────────────────────────────────
 
 const CONTACT_COLUMNS =
-    'id, username, display_name, avatar_url, role, phone_number, address, sub_district, district, state, province, postcode, created_at, banned_at, chat_banned_until, stripe_account_id, stripe_charges_enabled, stripe_payouts_enabled, stripe_details_submitted'
+    'id, username, display_name, avatar_url, role, phone_number, address, sub_district, district, state, province, postcode, created_at, banned_at, chat_banned_until, stripe_account_id, stripe_charges_enabled, stripe_payouts_enabled, stripe_details_submitted, last_active_at'
 
 interface ContactRow {
     id: string
@@ -302,6 +312,7 @@ interface ContactRow {
     stripe_charges_enabled?: boolean | null
     stripe_payouts_enabled?: boolean | null
     stripe_details_submitted?: boolean | null
+    last_active_at?: string | null
 }
 
 /**
@@ -318,14 +329,23 @@ export async function loadContact(admin: Admin, id: string | null, seller: boole
         console.error('[admin/orders] contact read failed:', first.error.message)
         data = (await admin.from('profiles').select('id, username, display_name, avatar_url').eq('id', id).maybeSingle<ContactRow>()).data
     }
-    const auth = await admin.auth.admin.getUserById(id)
-    const p = data ?? { id, username: null, display_name: null, avatar_url: null }
+    const [auth, prefs] = await Promise.all([
+        admin.auth.admin.getUserById(id),
+        // The push token lives on the preferences row (lib/courier reads it the
+        // same way). No row means the app never registered a device.
+        admin.from('notification_preferences').select('fcm_token').eq('user_id', id).maybeSingle<{ fcm_token: string | null }>(),
+    ])
+    const p: ContactRow = data ?? { id, username: null, display_name: null, avatar_url: null }
+    const email = auth.data?.user?.email ?? null
     return {
         id,
         username: p.username,
         display_name: p.display_name,
         avatar_url: p.avatar_url,
-        email: auth.data?.user?.email ?? null,
+        lastActiveAt: p.last_active_at ?? null,
+        pushEnabled: prefs.error ? null : !!prefs.data?.fcm_token,
+        emailKind: !email ? 'none' : isAppleRelayEmail(email) ? 'apple_relay' : 'ok',
+        email,
         phone: p.phone_number ?? null,
         address: formatPickupAddress(p),
         joinedAt: p.created_at ?? auth.data?.user?.created_at ?? null,
@@ -341,4 +361,92 @@ export async function loadContact(admin: Admin, id: string | null, seller: boole
             }
             : null,
     }
+}
+
+// ─── Is the seller there? ────────────────────────────────────────────────────
+
+/** profiles.last_active_at for a set of people (the order list's "seller last in app"). */
+export async function loadLastActive(admin: Admin, ids: (string | null | undefined)[]): Promise<Map<string, string | null>> {
+    const out = new Map<string, string | null>()
+    const unique = [...new Set(ids.filter((x): x is string => !!x))]
+    for (let i = 0; i < unique.length; i += 100) {
+        const { data, error } = await admin.from('profiles').select('id, last_active_at').in('id', unique.slice(i, i + 100))
+        if (error) { console.error('[admin/orders] last-active read failed:', error.message); break }
+        for (const r of (data ?? []) as { id: string; last_active_at: string | null }[]) out.set(r.id, r.last_active_at ?? null)
+    }
+    return out
+}
+
+const DONE_STATUSES = ['delivered', 'completed']
+const MOVING_STATUSES = ['shipped', 'in_transit', 'out_for_delivery']
+const WAITING_STATUSES = ['paid', 'processing', 'label_generated']
+
+/**
+ * What the seller has done since the sale and with their earlier sales. Never
+ * throws: a read that fails leaves that part empty rather than hiding the order.
+ */
+export async function loadSellerActivity(admin: Admin, sellerId: string | null, paidAt: string): Promise<SellerActivity | null> {
+    if (!sellerId) return null
+    const [first, orders] = await Promise.all([
+        admin.from('profiles').select('last_active_at, unshipped_cancel_count').eq('id', sellerId)
+            .maybeSingle<{ last_active_at: string | null; unshipped_cancel_count?: number | null }>(),
+        admin.from('orders').select('status, payment_id, break_spot_id').eq('seller_id', sellerId).limit(1000),
+    ])
+    let profile = first.data
+    if (first.error) {
+        // unshipped_cancel_count arrives with migration 20261108; last_active_at is older.
+        profile = (await admin.from('profiles').select('last_active_at').eq('id', sellerId).maybeSingle<{ last_active_at: string | null }>()).data
+    }
+    if (orders.error) console.error('[admin/orders] seller record read failed:', orders.error.message)
+
+    const record = { completed: 0, inTransit: 0, waiting: 0, cancelled: 0 }
+    for (const o of (orders.data ?? []) as { status: string; payment_id: string | null; break_spot_id: string | null }[]) {
+        if (o.break_spot_id) continue
+        if (DONE_STATUSES.includes(o.status)) record.completed++
+        else if (MOVING_STATUSES.includes(o.status)) record.inTransit++
+        else if (WAITING_STATUSES.includes(o.status)) record.waiting++
+        // A checkout that timed out was never a sale; only paid orders count.
+        else if (o.status === 'cancelled' && o.payment_id) record.cancelled++
+    }
+    const lastActiveAt = profile?.last_active_at ?? null
+    return {
+        lastActiveAt,
+        activeSinceSale: lastActiveAt ? Date.parse(lastActiveAt) >= Date.parse(paidAt) : null,
+        record,
+        unshippedCancels: Number(profile?.unshipped_cancel_count) || 0,
+    }
+}
+
+// ─── The orders a ticket is about ────────────────────────────────────────────
+
+const UUID_IN_TEXT = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+const SHORT_ID_IN_TEXT = /#([0-9a-f]{8})\b/gi
+
+/**
+ * A cancellation request or problem report writes "Order: <id>" lines into
+ * its description, a person writing by hand quotes the #SHORT id, and a
+ * problem report is linked from the order row. All three are tried so the
+ * ticket can show its order's live state without a second lookup.
+ */
+export async function ordersForTicket(
+    admin: Admin,
+    ticket: { id: string; subject: string | null; description: string | null },
+    limit = 12,
+): Promise<OrderRow[]> {
+    const text = `${ticket.subject ?? ''}\n${ticket.description ?? ''}`
+    const ids = [...new Set((text.match(UUID_IN_TEXT) ?? []).map(s => s.toLowerCase()))].slice(0, 30)
+    const shorts = [...new Set([...text.matchAll(SHORT_ID_IN_TEXT)].map(m => m[1].toLowerCase()))].slice(0, 4)
+
+    const legs: PromiseLike<{ data: OrderRow[] | null; error: { message: string } | null }>[] = [
+        admin.from('orders').select(ORDER_SELECT).eq('dispute_ticket_id', ticket.id).limit(3),
+    ]
+    if (ids.length) legs.push(admin.from('orders').select(ORDER_SELECT).in('id', ids))
+    for (const s of shorts) {
+        const { low, high } = shortIdRange(s)
+        legs.push(admin.from('orders').select(ORDER_SELECT).gte('id', low).lte('id', high).limit(3))
+    }
+    const byId = new Map<string, OrderRow>()
+    // A leg that fails (a column from a later migration) only loses that leg.
+    for (const res of await Promise.all(legs)) for (const r of res.data ?? []) byId.set(r.id, r)
+    return [...byId.values()].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).slice(0, limit)
 }

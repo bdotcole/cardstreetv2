@@ -38,7 +38,20 @@ export interface AdminContact extends AdminPerson {
     role: string | null
     /** Seller only. */
     stripe: { chargesEnabled: boolean; payoutsEnabled: boolean; detailsSubmitted: boolean; hasAccount: boolean } | null
+    /** Last time the app saw them (profiles.last_active_at). Null when never recorded. */
+    lastActiveAt: string | null
+    /** A push token is on file. Null when the preferences row could not be read. */
+    pushEnabled: boolean | null
+    /**
+     * 'apple_relay' is a Sign in with Apple "Hide My Email" address: Apple's
+     * relay refuses senders it does not know, so our email to it bounces until
+     * the sending domains are registered with Apple (found 2026-11-22).
+     */
+    emailKind: 'ok' | 'apple_relay' | 'none'
 }
+
+export const isAppleRelayEmail = (email: string | null | undefined) =>
+    !!email && email.toLowerCase().endsWith('@privaterelay.appleid.com')
 
 export interface AdminParcel {
     trackingNumber: string | null
@@ -52,6 +65,13 @@ export interface AdminParcel {
     labelUrl: string | null
     trackingUrl: string | null
     labelCreatedAt: string | null
+    /**
+     * What the carrier last told us about a number we did not mint (17TRACK:
+     * NotFound, InTransit, Delivered...), and when we last asked. Null for a
+     * Flash waybill of ours, whose scans arrive as the label status.
+     */
+    carrierStatus: string | null
+    carrierCheckedAt: string | null
 }
 
 export interface AdminOrderListItem {
@@ -71,6 +91,8 @@ export interface AdminOrderListItem {
     seller: AdminPerson | null
     parcel: AdminParcel | null
     flags: OrderFlag[]
+    /** When the seller last opened the app; only the order list fills it in. */
+    sellerLastActiveAt?: string | null
 }
 
 export interface AdminOrderItem {
@@ -101,6 +123,104 @@ export interface AdminOrderThread {
     lastMessageAt: string | null
     preview: string | null
     unread: boolean
+    /** The newest message is ours (the support shop wrote last). Null when unknown. */
+    lastFromSupport: boolean | null
+    /** When they last opened the conversation. */
+    theirLastReadAt: string | null
+}
+
+/**
+ * Is the seller there? The facts that separate "chase them" from "refund the
+ * buyer": whether they have opened the app since the sale, what happened to
+ * their earlier paid orders, and how many refunds they caused by not shipping.
+ */
+export interface SellerActivity {
+    lastActiveAt: string | null
+    /** Opened the app at or after this order was paid. Null when never recorded. */
+    activeSinceSale: boolean | null
+    /** Their paid orders as a seller, this one included. */
+    record: {
+        /** Delivered or completed. */
+        completed: number
+        /** Shipped and on the way. */
+        inTransit: number
+        /** Paid and still not handed to a carrier. */
+        waiting: number
+        /** Paid, then cancelled (any reason). */
+        cancelled: number
+    }
+    /** Refunds recorded against them for not shipping (profiles.unshipped_cancel_count). */
+    unshippedCancels: number
+}
+
+// ─── Live facts (GET /api/admin/orders/[id]/live) ────────────────────────────
+// Asked from the carrier, Stripe and Courier when an order is opened, so the
+// page shows what is true now instead of what our rows last recorded.
+
+export interface LiveTracking {
+    number: string | null
+    carrier: string | null
+    /** Who answered: Flash for a waybill of ours, 17TRACK for any other number. */
+    source: 'flash' | '17track' | 'none'
+    /** The carrier's own word for where the parcel is ("In transit", "Delivered"). */
+    status: string | null
+    lastEvent: { at: string | null; text: string | null; location: string | null } | null
+    url: string | null
+    /** Why there is nothing to show, in plain words. */
+    note: string | null
+}
+
+export interface LiveRefund {
+    id: string
+    amountThb: number
+    status: string
+    createdAt: string
+    /** The bank's reference for a card refund; the buyer's bank can trace it with this. */
+    reference: string | null
+    /** PromptPay: Stripe is waiting for the buyer to give a bank account. */
+    waitingOnBuyer: boolean
+    /** When Stripe gives up waiting and returns the money to the seller. */
+    expiresAt: string | null
+    emailSentAt: string | null
+}
+
+export interface LiveMoney {
+    /** Asked Stripe just now. False when there is no payment to ask about or Stripe is not set up. */
+    checked: boolean
+    chargedThb: number | null
+    refundedThb: number | null
+    refunds: LiveRefund[]
+    /** Our application fee went back to the seller with the refund. Null when unknown. */
+    feeRefunded: boolean | null
+    /** Stripe and our order row disagree, in plain words. */
+    mismatch: string | null
+    error: string | null
+}
+
+export interface LiveNotice {
+    at: string
+    subject: string | null
+    channels: string
+    /** Courier's word: DELIVERED, SENT, UNDELIVERABLE... */
+    status: string
+    failed: boolean
+}
+
+export interface LiveNotices {
+    checked: boolean
+    /** Newest first, a handful. */
+    recent: LiveNotice[]
+    /** Every recent email to them failed. Null when there is nothing to judge by. */
+    emailFailing: boolean | null
+    error: string | null
+}
+
+export interface OrderLive {
+    tracking: LiveTracking
+    money: LiveMoney
+    buyerNotices: LiveNotices
+    sellerNotices: LiveNotices
+    checkedAt: string
 }
 
 export interface AdminOrderDetail extends AdminOrderListItem {
@@ -130,6 +250,7 @@ export interface AdminOrderDetail extends AdminOrderListItem {
     review: { rating: number; comment: string | null } | null
     buyerContact: AdminContact | null
     sellerContact: AdminContact | null
+    sellerActivity: SellerActivity | null
     tickets: AdminOrderTicket[]
     threads: AdminOrderThread[]
 }

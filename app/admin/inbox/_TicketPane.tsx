@@ -1,7 +1,11 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import {
+    FLAG_TONE_CLASS, OPEN_ORDER_STATUSES, ORDER_STATUS_TONE, personName, statusLabel, type AdminOrderListItem,
+} from '@/lib/adminOrders'
 import { TranslationBlock, scriptLang, useTranslator } from '../_translation'
+import { CaseBrief } from '../_CaseBrief'
 import { Composer, Spinner, StatusChip } from './_parts'
 
 interface Ticket {
@@ -38,6 +42,8 @@ interface DisputeInfo {
 }
 
 const TICKET_STATUSES = ['Open', 'In Progress', 'Resolved']
+// Least advanced first: the order that still needs someone decides how a checkout reads.
+const STATUS_LADDER = ['disputed', 'paid', 'processing', 'label_generated', 'shipped', 'in_transit', 'out_for_delivery', 'delivered', 'completed', 'cancelled']
 // support_tickets.admin_reply / support_ticket_messages.body
 const TICKET_MAX_CHARS = 5000
 
@@ -52,6 +58,8 @@ export function TicketPane({ ticketId, auto, onChanged, onShowAccount }: {
     const [ticket, setTicket] = useState<Ticket | null>(null)
     const [thread, setThread] = useState<TicketMessage[]>([])
     const [dispute, setDispute] = useState<DisputeInfo | null>(null)
+    // The orders the ticket names, as they stand now.
+    const [orders, setOrders] = useState<AdminOrderListItem[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
     const [draft, setDraft] = useState('')
@@ -67,6 +75,7 @@ export function TicketPane({ ticketId, auto, onChanged, onShowAccount }: {
         setTicket(data.ticket)
         setThread(data.messages ?? [])
         setDispute(data.dispute ?? null)
+        setOrders(data.orders ?? [])
         return data.ticket as Ticket
     }
 
@@ -89,6 +98,23 @@ export function TicketPane({ ticketId, auto, onChanged, onShowAccount }: {
         ])
     }, [auto, ticket, thread, translate])
 
+    // One row per checkout: a six-card purchase is one parcel and one decision.
+    const checkouts = (() => {
+        const groups = new Map<string, AdminOrderListItem[]>()
+        for (const o of orders) {
+            const key = o.transferGroup || o.id
+            groups.set(key, [...(groups.get(key) ?? []), o])
+        }
+        return [...groups.values()].map(rows => {
+            // The least-advanced order speaks for the checkout.
+            const rank = (status: string) => { const i = STATUS_LADDER.indexOf(status); return i < 0 ? STATUS_LADDER.length : i }
+            const first = [...rows].sort((a, b) => rank(a.status) - rank(b.status))[0]
+            const seen = new Set<string>()
+            const flags = rows.flatMap(r => r.flags).filter(f => (seen.has(f.code) ? false : (seen.add(f.code), true)))
+            return { first, rows, status: first.status, flags, total: rows.reduce((s, r) => s + r.totalAmount, 0) }
+        })
+    })()
+
     const replyLang = (() => {
         const userTexts = [ticket?.description, ticket?.subject, ...thread.filter(m => m.sender_role === 'user').map(m => m.body)].reverse()
         for (const text of userTexts) {
@@ -100,6 +126,17 @@ export function TicketPane({ ticketId, auto, onChanged, onShowAccount }: {
 
     const send = async (body: string): Promise<string | null> => {
         if (!ticket) return 'The ticket is not loaded.'
+        // Two tickets were closed on 2026-11-18 while their order still sat
+        // unrefunded here: say what is still open before the ticket goes quiet.
+        if (nextStatus === 'Resolved' && ticket.status !== 'Resolved') {
+            const open = checkouts.filter(c => OPEN_ORDER_STATUSES.includes(c.status))
+            if (open.length > 0) {
+                const lines = open.map(c => `#${c.first.shortId}: ${statusLabel(c.status)}${c.flags.length ? ` (${c.flags.map(f => f.label).join(', ')})` : ''}`)
+                if (!window.confirm(`This ticket's order is still open:\n\n${lines.join('\n')}\n\nResolve the ticket anyway?`)) {
+                    return 'Not sent. The order is still open; finish it or resolve anyway.'
+                }
+            }
+        }
         try {
             const res = await fetch(`/api/admin/tickets/${ticket.id}`, {
                 method: 'PATCH',
@@ -175,7 +212,48 @@ export function TicketPane({ ticketId, auto, onChanged, onShowAccount }: {
                 </p>
             </div>
 
+            <CaseBrief key={`brief:${ticket.id}`} ticketId={ticket.id} onUseReply={(_to, text) => setDraft(text)} />
+
             <div className="glass rounded-2xl border border-white/10 p-4 space-y-3 flex-1 min-h-[16rem] overflow-y-auto">
+                {checkouts.length > 0 && (
+                    <div className="space-y-2">
+                        <p className="text-[10px] font-bold uppercase text-slate-500">
+                            {checkouts.length === 1 ? 'The order this is about, as it stands now' : 'The orders this is about, as they stand now'}
+                        </p>
+                        {checkouts.map(c => {
+                            const p = c.first.parcel
+                            const number = p?.handoffTrackingNumber || (p?.trackingNumber && !['PENDING', 'MANUAL', 'N/A', 'SELF'].includes(p.trackingNumber) ? p.trackingNumber : null)
+                            return (
+                                <a
+                                    key={c.first.id}
+                                    href={`/admin/orders?q=${c.first.id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] transition px-3 py-2.5 space-y-1"
+                                >
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-sm font-black text-white font-mono">#{c.first.shortId}</span>
+                                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full border ${ORDER_STATUS_TONE[c.status] ?? 'bg-white/5 text-slate-400 border-white/10'}`}>{statusLabel(c.status)}</span>
+                                        {c.flags.map(f => (
+                                            <span key={f.code} className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${FLAG_TONE_CLASS[f.tone]}`}>{f.label}</span>
+                                        ))}
+                                        <span className="ml-auto text-[11px] font-bold text-brand-cyan">Open order ↗</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-400">
+                                        {c.first.itemName ?? 'Card order'}{c.rows.length > 1 ? ` +${c.rows.length - 1} more` : ''} · ฿{Math.round(c.total).toLocaleString()} · {personName(c.first.buyer)}
+                                        <i className="fa-solid fa-arrow-right-long mx-1.5 text-[9px] text-slate-600" />{personName(c.first.seller)}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500">
+                                        {number
+                                            ? <>{p?.handoffCarrier ?? p?.carrier ?? 'Tracking'} <span className="font-mono text-slate-400">{number}</span>{p?.carrierStatus ? ` · carrier: ${p.carrierStatus.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}` : p?.labelStatus ? ` · ${p.labelStatus.replace(/_/g, ' ')}` : ''}</>
+                                            : p?.handedOffAt ? `Sent ${p.handoffCarrier ? `(${p.handoffCarrier})` : ''}, no tracking number`
+                                                : 'Not sent yet: no courier booked and no tracking number'}
+                                    </p>
+                                </a>
+                            )
+                        })}
+                    </div>
+                )}
                 {dispute && (
                     <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4 space-y-3">
                         <div className="flex items-center justify-between gap-3">

@@ -182,6 +182,45 @@ function OrdersLookup() {
     )
 }
 
+const CARRIER_WORDS: Record<string, string> = {
+    NotFound: 'carrier has no record yet',
+    InfoReceived: 'label made, not handed over',
+    InTransit: 'carrier: in transit',
+    OutForDelivery: 'carrier: out for delivery',
+    AvailableForPickup: 'carrier: waiting for pickup',
+    DeliveryFailure: 'carrier: delivery failed',
+    Delivered: 'carrier: delivered',
+    Exception: 'carrier reports a problem',
+    Expired: 'tracking expired',
+}
+
+/**
+ * The two facts that decide a stalled order without opening it: whether the
+ * seller has been in the app since the sale, and what the carrier last said
+ * about a number the seller gave us.
+ */
+function RowFacts({ item }: { item: AdminOrderListItem }) {
+    const waiting = ['paid', 'processing', 'label_generated'].includes(item.status)
+    const seen = item.sellerLastActiveAt
+    const goneSinceSale = waiting && !!seen && Date.parse(seen) < Date.parse(item.createdAt)
+    const carrier = item.parcel?.carrierStatus
+    const carrierOdd = carrier === 'NotFound' || carrier === 'DeliveryFailure' || carrier === 'Exception'
+    const showSeller = waiting && item.flags.length > 0 && seen !== undefined
+    if (!showSeller && !carrier) return null
+    return (
+        <p className="text-[10px] flex flex-wrap gap-x-2">
+            {showSeller && (
+                <span className={goneSinceSale || !seen ? 'text-rose-300 font-bold' : 'text-slate-500'}>
+                    {seen
+                        ? `Seller last in app ${new Date(seen).toLocaleDateString([], { day: 'numeric', month: 'short' })}${goneSinceSale ? ', not since the sale' : ''}`
+                        : 'Seller never seen in the app'}
+                </span>
+            )}
+            {carrier && <span className={carrierOdd ? 'text-amber-300' : 'text-slate-500'}>{CARRIER_WORDS[carrier] ?? carrier}</span>}
+        </p>
+    )
+}
+
 function ViewChip({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: string; label: string }) {
     return (
         <button
@@ -233,6 +272,7 @@ function OrderRow({ item, active, onOpen }: { item: AdminOrderListItem; active: 
                         <span className="ml-2 font-mono text-slate-600">{item.parcel.handoffTrackingNumber || item.parcel.trackingNumber}</span>
                     )}
                 </p>
+                <RowFacts item={item} />
                 {item.flags.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
                         {item.flags.map(f => (

@@ -11,9 +11,9 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/adminAuth'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { SUPPORT_CHAT_USER_ID, findThreadBetween, isUnread } from '@/lib/chat.server'
+import { SUPPORT_CHAT_USER_ID, findThreadBetween, isUnread, roleOf } from '@/lib/chat.server'
 import { UUID_RE, shortOrderId, type AdminOrderDetail, type AdminOrderThread, type AdminOrderTicket } from '@/lib/adminOrders'
-import { ORDER_SELECT, itemOf, loadCheckoutSizes, loadContact, loadPeople, num, toListItem, type OrderRow } from '@/lib/adminOrders.server'
+import { ORDER_SELECT, itemOf, loadCheckoutSizes, loadContact, loadPeople, loadSellerActivity, num, toListItem, type OrderRow } from '@/lib/adminOrders.server'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,6 +29,8 @@ async function loadThread(admin: Admin, personId: string | null): Promise<AdminO
         lastMessageAt: data.last_message_at,
         preview: data.last_message_preview,
         unread: isUnread(data, SUPPORT_CHAT_USER_ID),
+        lastFromSupport: data.last_message_at ? data.last_sender_id === SUPPORT_CHAT_USER_ID : null,
+        theirLastReadAt: roleOf(data, personId) === 'buyer' ? data.buyer_last_read_at : data.seller_last_read_at,
     }
 }
 
@@ -83,11 +85,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         : [row]
     const rows = siblings.some(s => s.id === row.id) ? siblings : [row, ...siblings]
 
-    const [people, sizes, buyerContact, sellerContact, buyerThread, sellerThread, tickets, refund, review] = await Promise.all([
+    const [people, sizes, buyerContact, sellerContact, sellerActivity, buyerThread, sellerThread, tickets, refund, review] = await Promise.all([
         loadPeople(admin, rows),
         loadCheckoutSizes(admin, [row]),
         loadContact(admin, row.buyer_id, false),
         loadContact(admin, row.seller_id, true),
+        loadSellerActivity(admin, row.seller_id, row.created_at),
         loadThread(admin, row.buyer_id),
         loadThread(admin, row.seller_id),
         loadTickets(admin, row),
@@ -138,6 +141,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         review: review.data ? { rating: review.data.rating, comment: review.data.comment } : null,
         buyerContact,
         sellerContact,
+        sellerActivity,
         tickets,
         threads: [buyerThread, sellerThread].filter((t): t is AdminOrderThread => !!t),
     }

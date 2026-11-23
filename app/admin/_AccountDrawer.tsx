@@ -149,6 +149,7 @@ function ContactBlock({ contact: c, supportThreadId }: { contact: AdminContact; 
                     {c.address && <CopyButton text={c.address} />}
                 </div>
             </div>
+            <ReachLine contact={c} />
             <div className="flex flex-wrap gap-2 pt-1">
                 <a
                     href={supportThreadId ? `/admin/inbox?open=dm:${supportThreadId}` : `/admin/inbox?dm=${c.id}`}
@@ -165,6 +166,37 @@ function ContactBlock({ contact: c, supportThreadId }: { contact: AdminContact; 
                     <i className="fa-solid fa-list" />All their orders
                 </a>
             </div>
+        </div>
+    )
+}
+
+/** When the app last saw them, and whether a push or an email can reach them at all. */
+function ReachLine({ contact: c }: { contact: AdminContact }) {
+    const noPush = c.pushEnabled === false
+    const emailBad = c.emailKind !== 'ok'
+    const hours = c.lastActiveAt ? Math.floor((Date.now() - Date.parse(c.lastActiveAt)) / 3600e3) : null
+    const since = hours === null ? null
+        : hours < 1 ? 'within the hour'
+            : hours < 24 ? `${hours} hour${hours === 1 ? '' : 's'} ago`
+                : hours < 48 ? 'yesterday' : `${Math.floor(hours / 24)} days ago`
+    return (
+        <div className="rounded-xl bg-white/[0.03] border border-white/5 px-3 py-2 space-y-1">
+            <p className="text-xs">
+                <span className="text-slate-500">Last in the app: </span>
+                {c.lastActiveAt
+                    ? <span className="text-slate-300">{since} ({new Date(c.lastActiveAt).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })})</span>
+                    : <span className="text-slate-600">never recorded</span>}
+            </p>
+            {noPush && emailBad ? (
+                <p className="text-xs text-rose-300">
+                    <i className="fa-solid fa-triangle-exclamation mr-1.5" />
+                    Nothing we send notifies them: no push token, and {c.emailKind === 'none' ? 'no email on file' : 'email to this Apple relay address bounces'}. A support chat is seen only when they open the app.
+                </p>
+            ) : c.emailKind === 'apple_relay' ? (
+                <p className="text-xs text-amber-300">Email to this Apple relay address bounces; push still reaches them.</p>
+            ) : noPush ? (
+                <p className="text-xs text-slate-400">No push token: they are reached by email only.</p>
+            ) : null}
         </div>
     )
 }

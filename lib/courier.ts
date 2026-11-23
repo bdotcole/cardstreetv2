@@ -3529,6 +3529,51 @@ export async function sendUnshippedOrderAlert(alert: {
     }
 }
 
+/**
+ * The morning support report (lib/supportDigest.server) to the support inbox:
+ * one paragraph per line, then a button into the admin's Needs attention list.
+ * Returns false when nothing was sent.
+ */
+export async function sendSupportDigestEmail(digest: {
+    title: string;
+    paragraphs: { text: string; muted?: boolean }[];
+}): Promise<boolean> {
+    const courier = getCourier();
+    if (!courier) return false;
+    const to = supportInboxEmail();
+    if (!to) return false;
+    try {
+        await courier.send.message({
+            message: {
+                to: { email: to },
+                content: {
+                    version: '2022-01-01',
+                    elements: [
+                        { type: 'meta', title: digest.title },
+                        ...digest.paragraphs.map((p) => ({ type: 'text', content: p.text, ...(p.muted ? { color: '#6b7280' } : {}) })),
+                        {
+                            type: 'action',
+                            content: 'Open the orders that need attention',
+                            href: `${appBaseUrl()}/admin/orders`,
+                            style: 'button',
+                            align: 'center',
+                            background_color: '#0891b2',
+                        },
+                    ],
+                },
+                routing: { method: 'all', channels: ['email'] },
+                providers: postmarkOverride(digest.title),
+                data: { type: 'support_digest' },
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            } as any,
+        });
+        return true;
+    } catch (error) {
+        console.error('[Courier] ❌ Error sending the support digest:', error);
+        return false;
+    }
+}
+
 // ─── Refund and cancellation notices (lib/orderRefunds) ──────────────────────
 
 export type OrderRefundReason = 'buyer_cancel' | 'auto_unshipped' | 'admin' | 'seller_cancel';
