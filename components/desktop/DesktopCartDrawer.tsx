@@ -51,12 +51,17 @@ const ADDRESS_FIELD_LABEL_KEYS: Record<BuyerRequiredField, string> = {
     phone_number: 'desktop.settings.phone',
 };
 
+// A note left when a signed-out buyer taps "Sign in to checkout", so the cart
+// reopens when they come back signed in. Per tab, and only honoured briefly.
+const CART_RESUME_KEY = 'cs_cart_resume';
+const CART_RESUME_MAX_AGE_MS = 30 * 60 * 1000;
+
 export default function DesktopCartDrawer() {
     const router = useRouter();
     const { showToast } = useToast();
     const { t, isThai } = useTranslation();
     const {
-        user, items, isOpen, removeItem, clear, closeCart,
+        user, items, isOpen, removeItem, clear, openCart, closeCart,
         acceptedOfferId, pendingOfferCheckout, clearPendingOfferCheckout,
     } = useDesktopCart();
 
@@ -132,6 +137,20 @@ export default function DesktopCartDrawer() {
         closeCart();
     };
 
+    // Back from the sign-in wall (see beginCheckout): reopen the cart once the
+    // buyer is signed in and their cart has loaded. Waits for items because the
+    // anonymous cart is adopted a tick after the user appears; the note is only
+    // consumed when it is acted on, and ignored once stale.
+    useEffect(() => {
+        if (!user || items.length === 0) return;
+        let noted = 0;
+        try {
+            noted = Number(sessionStorage.getItem(CART_RESUME_KEY) || 0);
+            if (noted) sessionStorage.removeItem(CART_RESUME_KEY);
+        } catch { /* private mode */ }
+        if (noted && Date.now() - noted < CART_RESUME_MAX_AGE_MS) openCart();
+    }, [user, items.length, openCart]);
+
     // Mirror of the mobile pre-check: confirm the buyer's shipping profile is
     // complete before mounting Stripe. /api/orders/checkout re-enforces this
     // server-side; the desktop difference is we collect the address inline
@@ -149,6 +168,10 @@ export default function DesktopCartDrawer() {
             return;
         }
         if (!user) {
+            // Google / Apple sign-in leaves the page and comes back to it
+            // (lib/authReturn.ts) with this drawer closed. Leave a note so the
+            // returning buyer finds their cart open, not an unchanged page.
+            try { sessionStorage.setItem(CART_RESUME_KEY, String(Date.now())); } catch { /* private mode */ }
             setAuthOpen(true);
             return;
         }

@@ -14,6 +14,9 @@ interface ToastContextType {
     showToast: (message: string, type?: ToastType) => void;
 }
 
+const TOAST_MS = 3000;
+const ERROR_TOAST_MS = 5500;
+
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
 export const useToast = () => {
@@ -31,10 +34,11 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
         const id = Math.random().toString(36).substring(2, 9);
         setToasts((prev) => [...prev, { id, message, type }]);
 
-        // Auto remove after 3 seconds
+        // Errors stay up longer: they usually say what to do next, and three
+        // seconds was not enough to read a sentence in a second language.
         setTimeout(() => {
             setToasts((prev) => prev.filter((toast) => toast.id !== id));
-        }, 3000);
+        }, type === 'error' ? ERROR_TOAST_MS : TOAST_MS);
     }, []);
 
     const removeToast = useCallback((id: string) => {
@@ -55,9 +59,15 @@ export const ToastProvider = ({ children }: { children: ReactNode }) => {
     return (
         <ToastContext.Provider value={{ showToast }}>
             {children}
-            {/* Toast Container */}
+            {/* Toast Container. Above EVERY sheet and modal in the app: it sat
+                at z-[100] while the sheets that fire toasts sit at z-[210],
+                z-[300] and z-[9999] (rewards hub, wishlist share, "shipped
+                another way"), so "Link copied" and every refusal from those
+                sheets was painted underneath them and never seen (2026-11
+                audit). The highest layer anywhere else is z-[10050] (the
+                CustomSelect menu); nothing may be stacked above this. */}
             <div
-                className="fixed left-0 right-0 z-[100] flex flex-col items-center gap-2 pointer-events-none px-4"
+                className="fixed left-0 right-0 z-[11000] flex flex-col items-center gap-2 pointer-events-none px-4"
                 style={{ top: safeTop }}
             >
                 {toasts.map((toast) => (

@@ -8,6 +8,7 @@ import { useTranslation } from '@/lib/hooks/useTranslation';
 import { isPasswordStructurallyValid } from '@/lib/passwordPolicy';
 import { trackSignUp } from '@/lib/signupEvents';
 import { readAttributionCookie, unknownAttribution, withWriter } from '@/lib/attribution';
+import { rememberReturnPath } from '@/lib/authReturn';
 import { X, Mail, Lock, User, Phone, Loader2 } from 'lucide-react';
 
 interface AuthModalProps {
@@ -182,6 +183,12 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, contextMessage, 
                 // Ignore, fallback to dynamic-origin web URL
             }
 
+            // On the web the provider round trip leaves this page. Remember it
+            // so the callback returns here rather than to the home shell
+            // (lib/authReturn.ts). The native shell comes back through a deep
+            // link into the app it never left, so it has nothing to restore.
+            if (!isNative) rememberReturnPath();
+
             console.log(`[Auth] Initiating ${provider} Login. Native:`, isNative, 'Redirect:', redirectUrl);
 
             const { data, error } = await withAuthWatchdog(`oauth-${provider}`, () =>
@@ -337,6 +344,9 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, contextMessage, 
         setResendState('sending');
         setError(null);
         try {
+            // The confirmation link, opened later in this browser, should come
+            // back to this page (lib/authReturn.ts).
+            rememberReturnPath();
             const { error } = await withAuthWatchdog('resend-verification', () =>
                 supabase.auth.resend({
                     type: 'signup',
@@ -370,6 +380,9 @@ const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, contextMessage, 
 
         setLoading(true);
         try {
+            // The confirmation link, opened later in this browser, should come
+            // back to the page the sign-up started on (lib/authReturn.ts).
+            rememberReturnPath();
             const { data, error } = await withAuthWatchdog('email-signup', () =>
                 supabase.auth.signUp({
                     email,

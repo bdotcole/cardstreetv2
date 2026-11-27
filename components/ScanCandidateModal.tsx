@@ -2,6 +2,7 @@
 import React from 'react';
 import { Card } from '../types';
 import { getThumbnailUrl } from '../lib/imageUtils';
+import { useTranslation } from '../lib/hooks/useTranslation';
 
 interface ScanCandidateModalProps {
   candidates: Card[];
@@ -10,6 +11,7 @@ interface ScanCandidateModalProps {
 }
 
 const ScanCandidateModal: React.FC<ScanCandidateModalProps> = ({ candidates, onSelect, onCancel }) => {
+  const { t } = useTranslation();
   // theme-dark-locked: shown over the camera scanner, stays dark in light mode
   return (
     <div className="theme-dark-locked fixed inset-0 z-[100] flex items-center justify-center p-6 bg-[#121212]/95 backdrop-blur-md animate-fadeIn">
@@ -18,8 +20,8 @@ const ScanCandidateModal: React.FC<ScanCandidateModalProps> = ({ candidates, onS
           <div className="w-12 h-12 rounded-full bg-brand-cyan/10 flex items-center justify-center mx-auto mb-4">
             <i className="fa-solid fa-question text-brand-cyan"></i>
           </div>
-          <h3 className="text-xl font-black text-white tracking-tight uppercase italic skew-x-[-10deg]">Multiple Matches</h3>
-          <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">Select the exact version you scanned</p>
+          <h3 className="text-xl font-black text-white tracking-tight uppercase italic skew-x-[-10deg]">{t('scan.multipleMatches')}</h3>
+          <p className="text-[10px] text-slate-500 font-bold uppercase tracking-widest mt-1">{t('scan.pickVersion')}</p>
         </div>
 
         <div className="flex-1 overflow-y-auto space-y-4 pr-2 scrollbar-hide">
@@ -51,7 +53,7 @@ const ScanCandidateModal: React.FC<ScanCandidateModalProps> = ({ candidates, onS
           onClick={onCancel}
           className="mt-6 w-full h-12 rounded-2xl glass border-white/10 text-slate-500 text-[10px] font-black uppercase tracking-widest active:scale-95 transition-all hover:text-white"
         >
-          Cancel Scan
+          {t('scan.cancelScan')}
         </button>
       </div>
     </div>

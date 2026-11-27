@@ -367,7 +367,25 @@
         "marketLabel": "Market",
         "searchEmpty": "Search the live catalog",
         "analyzingCard": "Analyzing card",
-        "aiVisionProcessing": "AI vision processing..."
+        "aiVisionProcessing": "AI vision processing...",
+        "hint": {
+            "searching": "Point at a card",
+            "closer": "Move closer",
+            "fit": "Fit the whole card",
+            "sharpen": "Hold still to focus",
+            "aligning": "Locking in",
+            "scanning": "Scanning AI…"
+        },
+        "matching": "Matching against catalog...",
+        "captureNow": "Capture now",
+        "multipleMatches": "Multiple Matches",
+        "pickVersion": "Select the exact version you scanned",
+        "cancelScan": "Cancel Scan",
+        "notIdentified": "Couldn't identify the card. Search for it manually instead.",
+        "notInDatabase": "AI identified \"{name}\" but it isn't in our database. Try refining your search.",
+        "failed": "Scan failed. Search for the card manually instead.",
+        "timeout": "Scan took too long. Search for the card manually instead.",
+        "network": "Couldn't reach the scanner. Search for the card manually instead."
     },
     "cardRequest": {
         "noMatches": "No matches in the registry for",
@@ -438,7 +456,9 @@
         "searchPlaceholder": "Search address to auto-fill...",
         "searchHint": "Select from suggestions, then edit below if needed",
         "saveContinue": "Save & continue to payment",
-        "saveFailed": "Could not save your address. Please try again."
+        "saveFailed": "Could not save your address. Please try again.",
+        "missingFields": "Still needed:",
+        "street": "House number and street"
     },
     "addressFields": {
         "province": "Province",
@@ -480,6 +500,7 @@
         "defaultBio": "Welcome to my Cardstreet shop!",
         "memberSince": "Member Since",
         "avgShipTime": "Avg Ship Time",
+        "listingsStat": "Listings",
         "newMember": "New Member",
         "minOrderMet": "Minimum order met",
         "inYourCart": "฿{amount} from this shop in your cart",

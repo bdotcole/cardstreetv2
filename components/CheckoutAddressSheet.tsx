@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import GooglePlacesAddressInput from '@/components/GooglePlacesAddressInput';
 import ThaiAddressFields from '@/components/ThaiAddressFields';
@@ -33,6 +33,20 @@ export const EMPTY_CHECKOUT_ADDRESS: CheckoutAddressValues = {
     phone_number: '',
 };
 
+// The label each required field carries on this form, so a "still missing"
+// message names it the way the buyer sees it. Note the profile's column names
+// run one level off from the form's: profiles.state holds the district
+// (อำเภอ/เขต) and profiles.district the sub-district (ตำบล/แขวง).
+const FIELD_LABEL_KEYS: Record<BuyerRequiredField, string> = {
+    phone_number: 'profile.phoneNumber',
+    address: 'checkoutAddress.street',
+    province: 'addressFields.province',
+    state: 'addressFields.district',
+    district: 'addressFields.subdistrict',
+    postcode: 'addressFields.postcode',
+};
+const FIELD_ORDER: BuyerRequiredField[] = ['phone_number', 'address', 'province', 'state', 'district', 'postcode'];
+
 const FIELD_INPUT_CLASS =
     'w-full h-12 px-4 bg-white/5 border border-white/10 rounded-xl text-white placeholder-slate-600 focus:border-brand-cyan/50 focus:outline-none transition-colors';
 
@@ -54,6 +68,7 @@ const CheckoutAddressSheet: React.FC<CheckoutAddressSheetProps> = ({
     const [form, setForm] = useState<CheckoutAddressValues>(initialValues);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const errorRef = useRef<HTMLParagraphElement>(null);
 
     // Re-seed whenever the sheet opens for a fresh gate (partial profiles
     // prefill whatever the buyer already saved).
@@ -73,13 +88,31 @@ const CheckoutAddressSheet: React.FC<CheckoutAddressSheetProps> = ({
         if (error) setError(null);
     };
 
+    // Say which fields are still empty. This used to be a bare `return`: the
+    // province / district / sub-district pickers are CustomSelect, not native
+    // <select>, so the browser's own "required" check never covers them, and a
+    // buyer with one of them unset pressed Save and nothing happened at all,
+    // on the one step most accounts have not passed (2026-11 audit).
+    const showError = (message: string) => {
+        setError(message);
+        // The message sits just above the button; bring it into view in case
+        // the keyboard or a short screen has it scrolled off.
+        requestAnimationFrame(() => errorRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (BUYER_REQUIRED_PROFILE_FIELDS.some(f => !form[f].trim())) return;
+        const missing = BUYER_REQUIRED_PROFILE_FIELDS.filter(f => !form[f].trim());
+        if (missing.length > 0) {
+            // In the order the form shows them, not the order the profile stores them.
+            const labels = FIELD_ORDER.filter(f => missing.includes(f)).map(f => t(FIELD_LABEL_KEYS[f]));
+            showError(`${t('checkoutAddress.missingFields')} ${labels.join(', ')}`);
+            return;
+        }
         // The <input required> only guarantees non-empty; Flash needs a
         // dialable TH number — same rule the server gate enforces.
         if (!isValidThaiPhone(form.phone_number)) {
-            setError(t('profile.invalidPhone'));
+            showError(t('profile.invalidPhone'));
             return;
         }
         setSaving(true);
@@ -101,7 +134,7 @@ const CheckoutAddressSheet: React.FC<CheckoutAddressSheetProps> = ({
             if (!res.ok) throw new Error(data?.error || t('checkoutAddress.saveFailed'));
             onSaved();
         } catch (err: any) {
-            setError(err?.message || t('checkoutAddress.saveFailed'));
+            showError(err?.message || t('checkoutAddress.saveFailed'));
         } finally {
             setSaving(false);
         }
@@ -201,7 +234,7 @@ const CheckoutAddressSheet: React.FC<CheckoutAddressSheetProps> = ({
                     />
 
                     {error && (
-                        <p className="text-xs text-rose-400">{error}</p>
+                        <p ref={errorRef} role="alert" className="text-xs text-rose-400 leading-relaxed">{error}</p>
                     )}
 
                     <button

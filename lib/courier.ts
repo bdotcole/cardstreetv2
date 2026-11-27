@@ -2603,6 +2603,8 @@ export interface OfferNotifDetails {
     listingId: string;
     amount?: number;
     cardName?: string;
+    /** Payment reminders only: whole hours left before the accepted offer expires. */
+    hoursLeft?: number;
 }
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://cardstreet.app').replace(/\/$/, '');
@@ -2844,17 +2846,24 @@ export async function sendOfferExpiredNotification(offerorId: string, details: O
 }
 
 /**
- * The buyer: their accepted offer is still unpaid. Sent by the daily
- * nudge-accepted-offers cron, never on the request path.
+ * The buyer: their accepted offer is still unpaid. Sent by the hourly
+ * nudge-accepted-offers cron (timing in lib/offerPaymentReminders.ts), never
+ * on the request path.
  *
  * Rides the `offer_accepted_*` prefs deliberately — a buyer who wants to hear
  * that their offer was accepted wants to hear it's still waiting, and it saves
  * a second pref pair (and a settings row) for the same event.
+ *
+ * The button goes straight to the pay link, like the acceptance mail. It used
+ * to carry no link of its own, so "Pay now" opened the Offers list and the
+ * buyer had to find the offer again (2026-11 audit). When the caller knows how
+ * long is left, the message says so: a deadline nobody states is not one.
  */
 export async function sendOfferPaymentReminderNotification(
     buyerId: string,
     details: OfferNotifDetails,
 ): Promise<void> {
+    const hours = typeof details.hoursLeft === 'number' && details.hoursLeft > 0 ? details.hoursLeft : null;
     return sendOfferNotification(buyerId, 'accepted', details, {
         emailPref: 'offer_accepted_email',
         pushPref: 'offer_accepted_push',
@@ -2864,10 +2873,15 @@ export async function sendOfferPaymentReminderNotification(
             subject: `Still yours${priceLabel ? ` at ${priceLabel}` : ''} — ${cardName}`,
             // The no-reserve model is the whole reason this reminder exists:
             // the listing stayed buyable the entire time.
-            bodyEn: `Your accepted offer${priceLabel ? ` of ${priceLabel}` : ''} on ${cardName} is still waiting for payment. It isn't reserved — another buyer can still take it until you pay.`,
-            bodyTh: `ข้อเสนอที่ได้รับการตอบรับของคุณยังรอการชำระเงิน สินค้ายังไม่ถูกจอง — ผู้อื่นซื้อได้จนกว่าคุณจะชำระเงิน`,
+            bodyEn: `Your accepted offer${priceLabel ? ` of ${priceLabel}` : ''} on ${cardName} is still waiting for payment. It isn't reserved — another buyer can still take it until you pay.`
+                + (hours ? ` You have about ${hours} ${hours === 1 ? 'hour' : 'hours'} left to pay.` : ''),
+            bodyTh: `ข้อเสนอที่ได้รับการตอบรับของคุณยังรอการชำระเงิน สินค้ายังไม่ถูกจอง — ผู้อื่นซื้อได้จนกว่าคุณจะชำระเงิน`
+                + (hours ? ` เหลือเวลาชำระอีกประมาณ ${hours} ชั่วโมง` : ''),
             cta: 'Pay now · ชำระเงิน',
-            push: 'ยังไม่ถูกจอง — ชำระเงินเพื่อปิดดีล · Not reserved until you pay.',
+            push: hours
+                ? `เหลือเวลาอีกประมาณ ${hours} ชม. ชำระเงินเพื่อปิดดีล · About ${hours}h left to pay.`
+                : 'ยังไม่ถูกจอง — ชำระเงินเพื่อปิดดีล · Not reserved until you pay.',
+            ctaUrl: offerPayUrl(details.offerId),
         }),
     });
 }

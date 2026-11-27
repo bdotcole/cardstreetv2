@@ -462,7 +462,7 @@ export default function WebLiveScanner({ onClose, onMatch, onScanFailed, languag
                 </button>
                 <div className={`bg-black/60 backdrop-blur-md px-4 py-2 rounded-full transition-colors ${isLocked || cardDetected ? 'border border-brand-cyan/50' : ''}`}>
                     <span className={`text-sm font-bold tracking-widest uppercase ${isLocked || cardDetected ? 'text-brand-cyan' : 'text-white'}`}>
-                        {statusHintLabel(statusHint)}
+                        {t('scan.hint.' + statusHint)}
                     </span>
                 </div>
                 <div className="w-12" />
@@ -472,13 +472,13 @@ export default function WebLiveScanner({ onClose, onMatch, onScanFailed, languag
                 {isLocked ? (
                     <div className="px-6 py-3 rounded-full bg-brand-cyan/20 text-brand-cyan font-semibold inline-flex items-center gap-2 backdrop-blur-md">
                         <i className="fa-solid fa-spinner animate-spin"></i>
-                        Matching against catalog...
+                        {t('scan.matching')}
                     </div>
                 ) : (
                     <button
                         onClick={onShutter}
                         className="w-20 h-20 rounded-full border-4 border-white/80 p-1 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shadow-lg pointer-events-auto"
-                        aria-label="Capture now"
+                        aria-label={t('scan.captureNow')}
                     >
                         <div className="w-full h-full bg-white rounded-full shadow-[0_0_20px_rgba(255,255,255,0.5)]"></div>
                     </button>
@@ -499,16 +499,9 @@ function CornerBrackets() {
     );
 }
 
-function statusHintLabel(hint: 'searching' | 'closer' | 'fit' | 'aligning' | 'sharpen' | 'scanning') {
-    switch (hint) {
-        case 'searching': return 'Point at a card';
-        case 'closer':    return 'Move closer';
-        case 'fit':       return 'Fit the whole card';
-        case 'sharpen':   return 'Hold still to focus';
-        case 'aligning':  return 'Locking in';
-        case 'scanning':  return 'Scanning AI…';
-    }
-}
+// The status pill's wording lives in the locale files (scan.hint.*), keyed by
+// the same names as the statusHint state. It was an English-only switch here,
+// on the centre tab of a Thai-first app.
 
 // --- Geometry -------------------------------------------------------------
 

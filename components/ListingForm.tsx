@@ -384,7 +384,14 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       }}
     >
       <SellerInfoModal isOpen={showSellerInfo} onClose={dismissSellerInfo} />
-      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={onClose}></div>
+      {/* A tap on the dimmed margin closes an untouched form. Once a photo
+          has been taken it does nothing: the margin is 16px wide on a phone,
+          a stray thumb closed the form, and photos are camera-only, so both
+          had to be shot again (2026-11 audit). The X still closes. */}
+      <div
+        className="absolute inset-0 bg-black/80 backdrop-blur-sm"
+        onClick={() => { if (!frontImageBlob && !backImageBlob && !isSubmitting) onClose(); }}
+      ></div>
 
       {/* dvh, not vh: on mobile browsers 100vh is the URL-bar-hidden height.
           The header never shrinks; only the body scrolls, capped to the panel. */}
@@ -392,7 +399,12 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
         {/* Header */}
         <div className="bg-brand-darker/50 p-4 border-b border-white/5 flex justify-between items-center flex-shrink-0">
           <h3 className="text-white font-black italic skew-x-[-5deg] text-lg uppercase">{isThai ? 'รายการขาย' : 'List for Sale'}</h3>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isThai ? 'ปิด' : 'Close'}
+            className="w-10 h-10 -mr-2 flex items-center justify-center rounded-full text-slate-400 hover:text-white hover:bg-white/5 transition-colors"
+          >
             <i className="fa-solid fa-xmark text-lg"></i>
           </button>
         </div>

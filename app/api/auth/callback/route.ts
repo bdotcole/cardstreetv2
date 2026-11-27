@@ -3,14 +3,25 @@ import { createClient } from '@/lib/supabase/server'
 import { cookies } from 'next/headers'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { ATTRIBUTION_COOKIE, parseAttribution, unknownAttribution, withWriter } from '@/lib/attribution'
+import { AUTH_RETURN_COOKIE, decodeReturnPath } from '@/lib/authReturn'
 
 export async function GET(request: Request) {
     const { searchParams, origin } = new URL(request.url)
     const code = searchParams.get('code')
 
-    // Check for cookie intention in case Supabase strips query params on fallback
+    // The page the visitor signed in from (lib/authReturn.ts), or the intention
+    // a flow stored in case Supabase strips query params on fallback.
     const cookieStore = await cookies()
-    const storedNext = cookieStore.get('cardstreet_auth_redirect')?.value
+    const storedNext = decodeReturnPath(cookieStore.get(AUTH_RETURN_COOKIE)?.value)
+
+    // The cookie is good for ONE round trip. It used to linger for its full
+    // hour, so a password-reset request followed by a Google sign-in landed on
+    // /reset-password. Every exit below goes through this.
+    const redirect = (url: string) => {
+        const res = NextResponse.redirect(url)
+        res.cookies.set(AUTH_RETURN_COOKIE, '', { path: '/', maxAge: 0 })
+        return res
+    }
 
     // if "next" is in param, use it; otherwise fallback to cookie, then '/'
     const requestedNext = searchParams.get('next') ?? storedNext ?? '/'
@@ -60,7 +71,7 @@ export async function GET(request: Request) {
                 ? Date.now() - new Date(createdAt).getTime() < 60_000
                 : false
             if (!isNewAccount) {
-                return NextResponse.redirect(`${base}${next}`)
+                return redirect(`${base}${next}`)
             }
             // Durable first-touch attribution for OAuth signups. Metadata cannot
             // be injected through an OAuth round trip the way it can on
@@ -102,7 +113,7 @@ export async function GET(request: Request) {
             // rather than guessing; SignupTracker falls back to a plain oauth.
             const provider = data?.user?.app_metadata?.provider ?? 'oauth'
             const sep = next.includes('?') ? '&' : '?'
-            return NextResponse.redirect(
+            return redirect(
                 `${base}${next}${sep}cs_new_account=${encodeURIComponent(provider)}`
             )
         }
@@ -116,17 +127,17 @@ export async function GET(request: Request) {
         // validates the token with Supabase, so we never honor a forged cookie.
         const { data: { user } } = await supabase.auth.getUser()
         if (user) {
-            return NextResponse.redirect(`${base}${next}`)
+            return redirect(`${base}${next}`)
         }
 
         // Log the real error server-side; show the user only a static code.
         // Reflecting error.message into the redirect URL is an XSS / phishing
         // surface (an attacker can craft a code that produces a chosen string).
         console.error('[Auth Callback] Code exchange failed:', error.message)
-        return NextResponse.redirect(`${base}/?error=auth_failed&code=exchange_failed`)
+        return redirect(`${base}/?error=auth_failed&code=exchange_failed`)
     }
 
     // return the user to an error page with instructions
     console.error('[Auth Callback] Code missing')
-    return NextResponse.redirect(`${base}/?error=auth_failed&code=missing_code`)
+    return redirect(`${base}/?error=auth_failed&code=missing_code`)
 }

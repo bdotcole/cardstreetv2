@@ -32,6 +32,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Loader2, MailCheck, ShieldAlert } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { takeReturnPath } from '@/lib/authReturn';
 
 type OtpType = 'email' | 'signup' | 'recovery' | 'invite' | 'magiclink' | 'email_change';
 
@@ -63,8 +64,12 @@ function ConfirmInner() {
             const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
             if (error) throw error;
             // Session cookies are set by the browser client; a full navigation
-            // lets the server render the signed-in state.
-            window.location.replace(isRecovery ? '/reset-password' : '/');
+            // lets the server render the signed-in state. A sign-up that
+            // started on a card, set or seller page goes back to that page
+            // (lib/authReturn.ts) when the link is opened in the same browser;
+            // the value is read and cleared either way.
+            const returnPath = takeReturnPath();
+            window.location.replace(isRecovery ? '/reset-password' : (returnPath ?? '/'));
         } catch (err: any) {
             setState('error');
             setErrorMessage(err?.message || null);

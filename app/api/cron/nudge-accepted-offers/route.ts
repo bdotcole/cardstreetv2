@@ -1,18 +1,21 @@
 /**
- * Daily Vercel cron: remind buyers holding an ACCEPTED but unpaid offer.
+ * Hourly Vercel cron: remind buyers holding an ACCEPTED but unpaid offer.
  *
  * QC 2026-08-14 motivation: 12 offers had been accepted and not one was ever
  * paid. Acceptance is only an invitation to check out — there is no reserve, so
- * the listing stays buyable the whole time — and nothing followed up. The
- * hourly expire-offers cron only touches `pending` rows, so accepted offers sat
- * indefinitely (several were four weeks stale) while the buyer's only signal
- * was a single acceptance email that, for Apple Private Relay addresses, never
- * arrived at all.
+ * the listing stays buyable the whole time — and nothing followed up.
  *
- * Selection: offer still `accepted`, never linked to an order, the listing is
- * still `active` (never nudge someone toward a card that has since sold), the
- * acceptance is at least STALE_HOURS old, the sequence isn't exhausted, and no
- * touch inside the spacing window.
+ * Timing (lib/offerPaymentReminders.ts): an accepted offer is payable for 48
+ * hours, and gets two reminders against that deadline, one after it has gone
+ * unpaid for 6 hours and a last call with 12 hours left. This used to be a
+ * once-a-day run with a 24-hour wait, which put the only reminder anywhere up
+ * to an hour before expiry and made the second one impossible (2026-11 audit).
+ * Hourly because the thresholds are hours, not days. Nothing is sent during
+ * Bangkok night hours; those offers are picked up by the first morning run.
+ *
+ * Selection: offer still `accepted`, never linked to an order, not yet expired,
+ * the listing still `active` (never nudge someone toward a card that has since
+ * sold), and a reminder due by the rules above.
  *
  * Each send is CAS-claimed on payment_nudge_count BEFORE the notification goes
  * out, so a crash mid-run re-sends nothing. Mirrors the shape of
@@ -24,25 +27,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { sendOfferPaymentReminderNotification } from '@/lib/courier';
-import { cardNameFromListingEmbed } from '@/lib/offerPolicy';
+import { ACCEPTED_PAY_WINDOW_MS, cardNameFromListingEmbed } from '@/lib/offerPolicy';
+import {
+    FIRST_REMINDER_AFTER_MS,
+    MAX_REMINDERS,
+    hoursLeftToPay,
+    isQuietHourBangkok,
+    reminderDue,
+} from '@/lib/offerPaymentReminders';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
-// Wait this long after acceptance before the first reminder — the buyer may
-// simply be mid-checkout, and same-hour nagging reads as broken.
-const STALE_HOURS = 24;
-// Don't resurrect ancient offers. An accepted offer never expires today, so
-// without this the first run would email every offer ever accepted — including
-// six from 24-28 days ago whose sellers have long since moved on, at prices
-// agreed a month back. Two weeks is the window where "still yours" is still
-// true to both sides. Raising this is a pricing/expectations call, not a
-// technical one.
-const MAX_AGE_DAYS = 14;
-// Two reminders total (24h and ~72h). Past that it's spam; the offer is stale
-// enough that a fresh negotiation is the better outcome.
-const MAX_NUDGES = 2;
-const MIN_SPACING_MS = 48 * 3600_000;
 const BATCH_LIMIT = 50;
 const TIME_BUDGET_MS = 50_000;
 
@@ -54,38 +50,36 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ ok: true, skipped: 'flag off' });
     }
 
+    const now = new Date();
+    if (isQuietHourBangkok(now)) {
+        return NextResponse.json({ ok: true, skipped: 'quiet hours' });
+    }
+
     const admin = createAdminClient();
     const started = Date.now();
-    const summary = { considered: 0, nudged: 0, skippedSold: 0, errors: 0 };
+    const summary = { considered: 0, nudged: 0, skippedSold: 0, notDue: 0, errors: 0 };
 
-    const staleCutoff = new Date(Date.now() - STALE_HOURS * 3600_000).toISOString();
-    const spacingCutoff = new Date(Date.now() - MIN_SPACING_MS).toISOString();
-    const ageFloor = new Date(Date.now() - MAX_AGE_DAYS * 86_400_000).toISOString();
+    // Everything still payable whose FIRST reminder could be due: accepted at
+    // least FIRST_REMINDER_AFTER_MS ago means it expires no later than this.
+    // expires_at is set by the accept route (now + the pay window) and, unlike
+    // updated_at, is not moved by this route's own claim-write.
+    const firstDueBy = new Date(now.getTime() + ACCEPTED_PAY_WINDOW_MS - FIRST_REMINDER_AFTER_MS).toISOString();
 
-    const { data: due, error } = await admin
+    const { data: candidates, error } = await admin
         .from('offers')
-        .select('id, buyer_id, listing_id, amount, payment_nudge_count, payment_nudge_sent_at')
+        .select('id, buyer_id, listing_id, amount, expires_at, payment_nudge_count, payment_nudge_sent_at')
         .eq('status', 'accepted')
         .is('accepted_order_id', null)
-        // Staleness rides updated_at, which the accept CAS set to the
-        // acceptance time. The age floor CANNOT: this route's own claim-write
-        // trips the trg_offers_touch BEFORE UPDATE trigger and resets
-        // updated_at, so a nudged offer would read as brand new forever.
-        // created_at never moves, and offers are accepted within hours of being
-        // made, so it dates the negotiation just as well.
-        .lte('updated_at', staleCutoff)
-        .gte('created_at', ageFloor)
-        .lt('payment_nudge_count', MAX_NUDGES)
-        // Explicit is-null arm: `lte` alone drops never-nudged rows, because a
-        // NULL comparison is unknown rather than true (SQL three-valued logic).
-        .or(`payment_nudge_sent_at.is.null,payment_nudge_sent_at.lte.${spacingCutoff}`)
-        .order('updated_at', { ascending: true })
+        .gt('expires_at', now.toISOString())
+        .lte('expires_at', firstDueBy)
+        .lt('payment_nudge_count', MAX_REMINDERS)
+        .order('expires_at', { ascending: true })
         .limit(BATCH_LIMIT);
 
     if (error) {
         // Pre-migration guard: the payment_nudge_* columns land with
         // 20260814_offer_payment_nudge.sql, which is applied by hand in the
-        // Supabase SQL editor. No-op until then rather than 500ing nightly.
+        // Supabase SQL editor. No-op until then rather than 500ing every hour.
         if (/column|does not exist/i.test(error.message || '')) {
             console.warn('[NudgeAcceptedOffers] Awaiting migration 20260814_offer_payment_nudge — skipping run');
             return NextResponse.json({ ok: true, skipped: 'awaiting migration' });
@@ -94,9 +88,20 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    for (const offer of due || []) {
+    for (const offer of candidates || []) {
         if (Date.now() - started > TIME_BUDGET_MS) break;
         summary.considered++;
+
+        const due = reminderDue(
+            {
+                expiresAt: offer.expires_at,
+                reminderCount: offer.payment_nudge_count,
+                lastReminderAt: offer.payment_nudge_sent_at,
+            },
+            now,
+            ACCEPTED_PAY_WINDOW_MS,
+        );
+        if (due === 0) { summary.notDue++; continue; }
 
         // Never point a buyer at a card that has since sold out from under them
         // (no reserve — Buy-Now can win at any time). card_data rides along for
@@ -130,6 +135,7 @@ export async function GET(request: NextRequest) {
                 listingId: offer.listing_id,
                 amount: offer.amount,
                 cardName: cardNameFromListingEmbed({ card_data: listing.card_data }),
+                hoursLeft: hoursLeftToPay(offer.expires_at, now),
             });
             summary.nudged++;
         } catch (e) {

@@ -105,8 +105,11 @@ const SellerProfile: React.FC<SellerProfileProps> = ({ seller, listings, reviews
         onRequireAuth: () => onRequireAuth?.(t('authGate.follow')),
     });
 
-    // Stats
-    const totalSales = seller.totalSales || 0;
+    // Stats. Only numbers we can actually back: the header used to show a
+    // "Sales" count read from a field nothing ever set, so every shop, a
+    // 4.9-rated one included, said "0 Sales" right beside its rating (2026-11
+    // audit). A buyer cannot read another account's orders, so there is no
+    // honest sales figure to show here yet; the shop's live listing count is.
     const rating = seller.rating || 0;
     const reviewCount = seller.reviewCount || 0;
 
@@ -163,8 +166,11 @@ const SellerProfile: React.FC<SellerProfileProps> = ({ seller, listings, reviews
                         </div>
                         <div className="w-[1px] h-8 bg-white/10"></div>
                         <div className="text-center">
-                            <p className="text-lg font-black text-white">{totalSales}</p>
-                            <p className="text-[8px] font-bold text-slate-500 uppercase">{t('seller.sales')}</p>
+                            {/* The shell loads at most 100 of a shop's listings
+                                (marketplaceService.getSellerListings), so a full
+                                page means "at least this many". */}
+                            <p className="text-lg font-black text-white">{listings.length >= 100 ? '100+' : listings.length}</p>
+                            <p className="text-[8px] font-bold text-slate-500 uppercase">{t('seller.listingsStat')}</p>
                         </div>
                         {follow.followers !== null && (
                             <>
@@ -354,16 +360,18 @@ const SellerProfile: React.FC<SellerProfileProps> = ({ seller, listings, reviews
                         <p className="text-sm text-slate-300 italic leading-relaxed">
                             {seller.bio || t('seller.defaultBio')}
                         </p>
-                        <div className="pt-4 border-t border-white/5 flex flex-col gap-2">
-                            <div className="flex justify-between text-xs">
-                                <span className="text-slate-500 font-bold uppercase">{t('seller.memberSince')}</span>
-                                <span className="text-white font-mono">{seller.joinedAt || t('seller.newMember')}</span>
+                        {/* Shown only once the join year has loaded. The
+                            "Avg ship time: N/A" row that sat under it is gone:
+                            we do not measure it, and "N/A" on every shop read
+                            as a shop with no track record. */}
+                        {seller.joinedAt && (
+                            <div className="pt-4 border-t border-white/5 flex flex-col gap-2">
+                                <div className="flex justify-between text-xs">
+                                    <span className="text-slate-500 font-bold uppercase">{t('seller.memberSince')}</span>
+                                    <span className="text-white font-mono">{seller.joinedAt}</span>
+                                </div>
                             </div>
-                            <div className="flex justify-between text-xs">
-                                <span className="text-slate-500 font-bold uppercase">{t('seller.avgShipTime')}</span>
-                                <span className="text-brand-green font-mono">N/A</span>
-                            </div>
-                        </div>
+                        )}
                     </div>
                 )}
             </div>

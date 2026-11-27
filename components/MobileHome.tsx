@@ -524,16 +524,24 @@ export default function HomePage() {
             const listings = await marketplaceService.getSellerListings(sellerId);
             if (!cancelled) setViewingSellerListings(listings);
         })();
-        // The seller object built from listing joins carries no bio; fetch it
-        // separately and fail soft so the About tab just shows the default.
+        // The seller object built from listing joins carries no bio and no join
+        // date; fetch them separately and fail soft so the About tab just
+        // shows the default. The join year is what "Member since" prints: it
+        // used to be read from a field nothing ever set, so every shop, however
+        // established, said "New Member" (2026-11 audit).
         (async () => {
             try {
                 const supabase = createClient();
                 // Cross-user read → public_profiles view (base table is locked to
-                // own-row SELECT). bio is a public column exposed by the view.
-                const { data } = await supabase.from('public_profiles').select('bio').eq('id', sellerId).maybeSingle();
-                if (!cancelled && data?.bio) {
-                    setViewingSeller(prev => (prev && prev.id === sellerId) ? { ...prev, bio: data.bio } : prev);
+                // own-row SELECT). bio and created_at are public columns of the view.
+                const { data } = await supabase.from('public_profiles').select('bio, created_at').eq('id', sellerId).maybeSingle();
+                const row = data as { bio?: string | null; created_at?: string | null } | null;
+                const joinedYear = row?.created_at ? new Date(row.created_at).getFullYear() : NaN;
+                const patch: Partial<UserProfile> = {};
+                if (row?.bio) patch.bio = row.bio;
+                if (Number.isFinite(joinedYear)) patch.joinedAt = String(joinedYear);
+                if (!cancelled && Object.keys(patch).length > 0) {
+                    setViewingSeller(prev => (prev && prev.id === sellerId) ? { ...prev, ...patch } : prev);
                 }
             } catch { /* column may not exist yet; default bio is fine */ }
         })();
@@ -1710,7 +1718,7 @@ export default function HomePage() {
 
             if (!scanData || !scanData.primary?.name) {
                 sendScanFeedback(scanData?.scanId, 'rejected');
-                redirectScanToSearch('', "Couldn't identify the card. Search for it manually instead.");
+                redirectScanToSearch('', t('scan.notIdentified'));
                 return;
             }
 
@@ -1758,7 +1766,7 @@ export default function HomePage() {
                 sendScanFeedback(scanData?.scanId, 'rejected');
                 redirectScanToSearch(
                     scanData.primary.name,
-                    `AI identified "${scanData.primary.name}" but it isn't in our database. Try refining your search.`
+                    t('scan.notInDatabase').replace('{name}', scanData.primary.name)
                 );
             }
         } catch (error: any) {
@@ -1769,7 +1777,9 @@ export default function HomePage() {
                 console.log('[Scan] User cancelled camera');
             } else {
                 console.error('[Scan] Error:', error);
-                redirectScanToSearch('', `Scan failed: ${msg || 'Unknown error'}. Search for the card manually instead.`);
+                // The raw error stays in the console line above; the buyer gets a
+                // sentence in their own language, not a stack-trace fragment.
+                redirectScanToSearch('', t('scan.failed'));
             }
         } finally {
             setIsAiLoading(false);
@@ -2059,13 +2069,23 @@ export default function HomePage() {
 
     const handlePublishListing = async (listingData: any) => {
         if (!listingTarget) return;
+        const target = listingTarget;
 
+        // 1. Create true database listing (may come back as a draft when
+        //    Stripe onboarding isn't finished yet).
+        //
+        //    A failure here is THROWN back to ListingForm, which stays open
+        //    and shows the reason inline with the price, condition and both
+        //    photos intact. It used to be swallowed into a 3-second toast:
+        //    the form then closed as if it had worked, the Vault switched to
+        //    Active Listings where the card was missing, and the seller had
+        //    to re-shoot both photos, which are camera-only (2026-11 audit).
+        //    Desktop's handler has always rethrown.
+        let created: Awaited<ReturnType<typeof marketplaceService.createListing>>;
         try {
-            // 1. Create true database listing (may come back as a draft when
-            //    Stripe onboarding isn't finished yet)
-            const created = await marketplaceService.createListing({
-                cardId: listingTarget.card.id,
-                cardData: listingTarget.card,
+            created = await marketplaceService.createListing({
+                cardId: target.card.id,
+                cardData: target.card,
                 price: listingData.price,
                 condition: listingData.condition,
                 isGraded: listingData.is_graded,
@@ -2076,33 +2096,6 @@ export default function HomePage() {
                 acceptsOffers: listingData.accepts_offers,
                 quantity: listingData.quantity,
             });
-            const isDraft = created?.status === 'draft';
-            // A listing created while the shop is paused comes back 'paused'
-            // (the DB trigger holds it); the vault must not badge it as live.
-            const isPaused = created?.status === 'paused';
-
-            // 2. Refresh global marketplace listings
-            await fetchGlobalListings();
-
-            // 3. Update local collection item to reflect it is listed
-            await updateCollectionItem(listingTarget.colId, listingTarget.item.id, {
-                isListing: true,
-                listingPrice: listingData.price,
-                listingStatus: isDraft ? 'draft' : isPaused ? 'paused' : 'active',
-                // condition: listingData.condition, (avoid overwriting base item stats if we only want the listing to hold them)
-                // isGraded: listingData.is_graded,
-            });
-
-            setListingTarget(null);
-            if (isDraft) {
-                showToast(
-                    t('paymentFlow.listingDraftSaved') ||
-                        'Saved as a draft — finish your payout setup and it goes live automatically.',
-                    'success',
-                );
-            } else {
-                showToast(t('paymentFlow.listingPublished') || 'Listing successfully published to the market!', 'success');
-            }
         } catch (error) {
             if (error instanceof ProfileIncompleteError) {
                 // Race against the click-time gate: profile became
@@ -2114,11 +2107,45 @@ export default function HomePage() {
                 return;
             }
             if (error instanceof ListingPhotosRequiredError) {
-                showToast(t('listingPhotos.photosRequired'), 'error');
-                return;
+                throw new Error(t('listingPhotos.photosRequired'));
             }
             console.error('Failed to publish listing:', error);
-            showToast(t('paymentFlow.listingFailed') || 'Failed to publish listing. Please try again.', 'error');
+            throw new Error(t('paymentFlow.listingFailed'));
+        }
+
+        // The listing EXISTS from here on. Nothing below may report the publish
+        // as failed: the form would stay open and a retry would list the card a
+        // second time. A bookkeeping miss is logged and corrected on next load.
+        const isDraft = created?.status === 'draft';
+        // A listing created while the shop is paused comes back 'paused'
+        // (the DB trigger holds it); the vault must not badge it as live.
+        const isPaused = created?.status === 'paused';
+
+        // 2. Refresh global marketplace listings
+        await fetchGlobalListings();
+
+        // 3. Update local collection item to reflect it is listed
+        try {
+            await updateCollectionItem(target.colId, target.item.id, {
+                isListing: true,
+                listingPrice: listingData.price,
+                listingStatus: isDraft ? 'draft' : isPaused ? 'paused' : 'active',
+                // condition: listingData.condition, (avoid overwriting base item stats if we only want the listing to hold them)
+                // isGraded: listingData.is_graded,
+            });
+        } catch (error) {
+            console.error('Listing published, but the vault item was not marked as listed:', error);
+        }
+
+        setListingTarget(null);
+        if (isDraft) {
+            showToast(
+                t('paymentFlow.listingDraftSaved') ||
+                    'Saved as a draft — finish your payout setup and it goes live automatically.',
+                'success',
+            );
+        } else {
+            showToast(t('paymentFlow.listingPublished') || 'Listing successfully published to the market!', 'success');
         }
     };
 
@@ -2733,10 +2760,10 @@ export default function HomePage() {
                     onScanFailed={(reason) => {
                         setIsWebScannerOpen(false);
                         const msg = reason === 'timeout'
-                            ? "Scan took too long. Search for the card manually instead."
+                            ? t('scan.timeout')
                             : reason === 'network'
-                                ? "Couldn't reach the scanner. Search for the card manually instead."
-                                : "Couldn't identify the card. Search for it manually instead.";
+                                ? t('scan.network')
+                                : t('scan.notIdentified');
                         redirectScanToSearch('', msg);
                     }}
                 />
