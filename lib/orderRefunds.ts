@@ -22,15 +22,18 @@
  * had shipped, listings back off 'sold' (to 'cancelled', not 'active': a
  * seller who never shipped may not have the card), the buyer's collection
  * row removed, the internal-pricing sale deleted, rewards clawed back, and
- * the checkout's voucher restored once every order in it is cancelled.
+ * the checkout's voucher restored once every order in it is cancelled. A
+ * Flash waybill left with nothing but cancelled orders on it is cancelled at
+ * Flash, with its courier booking, as the very last step (lib/parcelCancel).
  */
 
 import crypto from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import * as Sentry from '@sentry/nextjs';
 import { getStripeForRegion, isRegionConfigured, type StripeRegion } from '@/lib/stripe';
-import { buyerPaidOf } from '@/lib/orderGroups';
+import { buyerPaidOf, isRealWaybill } from '@/lib/orderGroups';
 import { isUnshippedOrder } from '@/lib/orderDisputes';
+import { cancelDeadWaybills } from '@/lib/parcelCancel';
 import { restoreVouchersForTransferGroup } from '@/lib/rewards';
 import { sendOrderRefundedNotification, sendOrderCancelledSellerNotification } from '@/lib/courier';
 
@@ -292,6 +295,22 @@ export async function refundAndCancelOrders(admin: SupabaseClient, p: RefundPara
         });
     }
     console.log(`[OrderRefunds] ${ids.length} order(s) refunded ${amountThb} THB (${p.source}${stripeRefundId ? `, ${stripeRefundId}` : ''})`);
+
+    // Last, so it can never stand between a buyer and their refund: a Flash
+    // waybill these orders were on, that Flash has not scanned and that now
+    // carries nothing but cancelled orders, is cancelled at Flash together
+    // with its courier booking (lib/parcelCancel).
+    const waybills = orders
+        .map((o) => one(o.shipping_labels))
+        .filter((l): l is LabelStub => !!l && isRealWaybill(l.tracking_number) && !l.handed_off_at && (!l.status || l.status === 'created'))
+        .map((l) => l.tracking_number as string);
+    if (waybills.length > 0) {
+        try {
+            await cancelDeadWaybills(admin, { trackingNumbers: waybills, sellerId });
+        } catch (e) {
+            console.error('[OrderRefunds] waybill cancel failed (non-fatal):', e);
+        }
+    }
     return { ok: true, orderIds: ids, amountThb, stripeRefundId, stripeStatus, restocked, recorded };
 }
 

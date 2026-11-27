@@ -9,6 +9,7 @@
  *   4. Track Shipment  — POST /open/v1/orders/{pno}/routes
  *
  * Plus: Cancel Order   — POST /open/v1/orders/{pno}/cancel
+ *       Cancel Pickup  — POST /open/v1/notify/{id}/cancel
  *       Pickup tickets — POST /open/v1/notifications (read-only, per day)
  */
 
@@ -825,6 +826,24 @@ export async function trackShipment(pno: string): Promise<FlashTrackingResult> {
  */
 export async function cancelOrder(pno: string): Promise<void> {
     await makeFlashRequest(`/open/v1/orders/${encodeURIComponent(pno)}/cancel`);
+}
+
+/**
+ * Cancel a courier pickup — POST /open/v1/notify/{id}/cancel
+ *
+ * `ticketPickupId` is the id requestPickup returned
+ * (shipping_labels.pickup_id). Flash documents this call with no response
+ * body at all, so a 2xx whose body is not JSON is a success here; an HTTP
+ * error or a `code` other than 1 still throws (a ticket Flash already closed,
+ * or one it re-dispatched under a new id).
+ */
+export async function cancelPickup(ticketPickupId: string | number): Promise<void> {
+    try {
+        await makeFlashRequest(`/open/v1/notify/${encodeURIComponent(String(ticketPickupId))}/cancel`);
+    } catch (err) {
+        if (err instanceof SyntaxError) return;
+        throw err;
+    }
 }
 
 // ---------------------------------------------------------------------------

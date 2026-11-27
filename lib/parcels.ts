@@ -300,6 +300,19 @@ async function notifyLabelReady(
     }
 }
 
+/**
+ * The rows of a waybill that still travel. A seller can cancel one card of a
+ * labelled parcel and send the rest (lib/orderRefunds, per card): the
+ * cancelled order keeps its label row, and the parcel is the orders still to
+ * ship. Without this, one cancelled card made Book again and Add to parcel
+ * answer "Flash has already collected this parcel" for the cards left in the
+ * envelope. A waybill with no order left is dead; lib/parcelCancel cancels it
+ * at Flash.
+ */
+function stillShipping<T extends { orders: { status: string } | { status: string }[] | null }>(rows: T[]): T[] {
+    return rows.filter((row) => one(row.orders)?.status !== 'cancelled');
+}
+
 async function requestSellerPickup(seller: ProfileRow): Promise<string> {
     const pickup = await requestPickup({
         ...senderOf(seller),
@@ -499,11 +512,13 @@ export async function attachToParcel(
         .select('tracking_number, label_url, flash_order_id, flash_sort_code, pickup_id, pickup_status, courier_tracking_url, status, orders!inner(id, seller_id, buyer_id, status, break_spot_id)')
         .eq('tracking_number', params.trackingNumber);
     if (targetErr) return fail(500, 'LOOKUP_FAILED', targetErr.message);
-    const target = (targetRows ?? []) as unknown as (WaybillFields & {
+    const onWaybill = (targetRows ?? []) as unknown as (WaybillFields & {
         status: string | null;
         orders: { id: string; seller_id: string; buyer_id: string; status: string; break_spot_id: string | null } | { id: string; seller_id: string; buyer_id: string; status: string; break_spot_id: string | null }[] | null;
     })[];
-    if (target.length === 0) return fail(404, 'PARCEL_NOT_FOUND', 'That parcel was not found');
+    if (onWaybill.length === 0) return fail(404, 'PARCEL_NOT_FOUND', 'That parcel was not found');
+    const target = stillShipping(onWaybill);
+    if (target.length === 0) return fail(409, 'PARCEL_CLOSED', 'Every order in that parcel was cancelled');
 
     let targetBuyer: string | null = null;
     for (const row of target) {
@@ -582,8 +597,13 @@ export async function bookPickup(
         .select('order_id, status, pickup_status, updated_at, orders!inner(id, seller_id, status, break_spot_id)')
         .eq('tracking_number', params.trackingNumber);
     if (error) return fail(500, 'LOOKUP_FAILED', error.message);
-    const rows = (data ?? []) as unknown as PickupRow[];
-    if (rows.length === 0) return fail(404, 'PARCEL_NOT_FOUND', 'That parcel was not found');
+    const onWaybill = (data ?? []) as unknown as PickupRow[];
+    if (onWaybill.length === 0) return fail(404, 'PARCEL_NOT_FOUND', 'That parcel was not found');
+    const rows = stillShipping(onWaybill);
+    if (rows.length === 0) return fail(409, 'PARCEL_CLOSED', 'Every order in that parcel was cancelled');
+    // Every write below is scoped to these rows: a cancelled order's row
+    // stays as the refund left it.
+    const liveOrderIds = rows.map((r) => r.order_id);
 
     for (const row of rows) {
         const o = one(row.orders);
@@ -607,6 +627,7 @@ export async function bookPickup(
         .from('shipping_labels')
         .update({ pickup_status: PICKUP_REQUESTING, updated_at: new Date().toISOString() })
         .eq('tracking_number', params.trackingNumber)
+        .in('order_id', liveOrderIds)
         .or(`pickup_status.is.null,pickup_status.neq.${PICKUP_REQUESTING},updated_at.lt."${staleClaim}"`)
         .select('order_id');
     if (claimErr) return fail(500, 'CLAIM_FAILED', claimErr.message);
@@ -646,7 +667,8 @@ export async function bookPickup(
     const { error: saveErr } = await admin
         .from('shipping_labels')
         .update({ pickup_id: pickupId, pickup_status: 'scheduled', updated_at: new Date().toISOString() })
-        .eq('tracking_number', params.trackingNumber);
+        .eq('tracking_number', params.trackingNumber)
+        .in('order_id', liveOrderIds);
     if (saveErr) {
         // The courier is booked either way; only our record lags.
         Sentry.captureMessage('Flash pickup booked but not recorded', {
