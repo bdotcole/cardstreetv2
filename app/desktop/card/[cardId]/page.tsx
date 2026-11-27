@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound, permanentRedirect } from 'next/navigation';
@@ -298,7 +299,7 @@ export default async function DesktopCardPage({ params }: { params: Promise<{ ca
             {productJsonLd && (
                 <script
                     type="application/ld+json"
-                    dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd) }}
+                    dangerouslySetInnerHTML={{ __html: jsonLdScript(productJsonLd) }}
                 />
             )}
             <DesktopCardDetail

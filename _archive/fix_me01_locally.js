@@ -5,7 +5,7 @@ const { createClient } = require('@supabase/supabase-js');
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const justTcgApiKey = process.env.JUSTTCG_API_KEY || 'tcg_0b676c7d68074ec2ba032430a5868f9a';
+const justTcgApiKey = process.env.JUSTTCG_API_KEY;
 
 if (!supabaseUrl || !supabaseKey) {
     console.error('Missing Supabase credentials in .env.local');
@@ -19,7 +19,7 @@ async function fetchJustTCGPrice(cardName, targetSet, cardNumber) {
     try {
         const response = await fetch(url, {
             headers: {
-                'x-api-key': 'tcg_0b676c7d68074ec2ba032430a5868f9a',
+                'x-api-key': process.env.JUSTTCG_API_KEY,
             },
         });
 

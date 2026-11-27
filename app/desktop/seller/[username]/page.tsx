@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -75,7 +76,7 @@ export default async function DesktopSellerPage({ params }: { params: Promise<{ 
             <script
                 type="application/ld+json"
                 dangerouslySetInnerHTML={{
-                    __html: JSON.stringify(
+                    __html: jsonLdScript(
                         buildSellerJsonLd(username, name, listings.length, seller.rating ?? null, seller.review_count ?? null)
                     ),
                 }}

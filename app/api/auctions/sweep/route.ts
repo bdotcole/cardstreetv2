@@ -15,6 +15,7 @@
  *   4. expire_second_chance_offers() -- lapsed offers → unsold
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { settleAuction } from '@/lib/auctionSettlement';
@@ -30,7 +31,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

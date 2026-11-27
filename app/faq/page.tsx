@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import FaqPageContent from '@/components/FaqPageContent';
 import { buildFaqJsonLd } from '@/lib/faqData';
@@ -53,7 +54,7 @@ export default async function FaqPage() {
           answer engines, in the language of the URL variant being served. */}
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: jsonLdScript(jsonLd) }}
       />
       {/* Links follow the URL prefix so the /en variant does not hand crawlers
           back into the Thai tree. The body's LANGUAGE still follows the

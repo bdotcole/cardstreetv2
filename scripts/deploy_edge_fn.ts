@@ -9,7 +9,13 @@ import { createClient } from '@supabase/supabase-js';
 dotenv.config({ path: '.env.local' });
 
 const PROJECT_REF = 'fdxgzddvywtmnqsaqysx';
-const ACCESS_TOKEN = 'sbp_6666684bd695f180a2cf4158f0903e25c19d1bd3';
+// Supabase personal access token (Account > Access Tokens). Never commit one:
+// this repo is public, and a token here grants the Management API.
+const ACCESS_TOKEN = process.env.SUPABASE_ACCESS_TOKEN ?? '';
+if (!ACCESS_TOKEN) {
+  console.error('Set SUPABASE_ACCESS_TOKEN in the environment before running this script.');
+  process.exit(1);
+}
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;

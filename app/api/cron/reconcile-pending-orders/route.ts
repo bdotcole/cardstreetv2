@@ -25,6 +25,7 @@
  * Bearer CRON_SECRET, nodejs runtime, wall-clock budget, JSON summary.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -41,7 +42,14 @@ const VERIFIED_GRACE_MS = 30 * 60 * 1000; // 30 min
 // An order with NO recorded PaymentIntent can't be Stripe-verified, so we wait
 // long enough that any real payment would already have fulfilled (payment_id
 // stamped -> excluded from the scan) before we cancel it.
-const NO_PI_GRACE_MS = 6 * 60 * 60 * 1000; // 6 h
+//
+// 2 h, down from 6 h (2026-11 audit): these orders hold their listings off the
+// market the whole time, and reserving costs nothing, so the window is also
+// how long an unpaid reservation can hide stock. A real checkout records its
+// PaymentIntent within seconds of the order; the rare order whose id write
+// failed and whose buyer pays later than this is revived by
+// resurrectCancelledOrders in lib/fulfillOrder.ts.
+const NO_PI_GRACE_MS = 2 * 60 * 60 * 1000; // 2 h
 
 type OrderRow = {
     id: string;
@@ -54,7 +62,7 @@ type OrderRow = {
 };
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

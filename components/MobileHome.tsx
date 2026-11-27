@@ -59,6 +59,7 @@ import { mapSupabaseCardToInternal } from '@/lib/cardMapper';
 import { normalizeCard } from '@/lib/utils/normalizeCard';
 import { sendScanFeedback } from '@/lib/scanFeedback';
 import { isNativeWebPath } from '@/lib/nativeWebPaths';
+import { isOwnHttpsLink, jwtSubject } from '@/lib/authLinkGuard';
 import { trackMetaEvent } from '@/lib/metaEvents';
 import { trackAddToCart, trackPurchaseRegionBlocked, type RegionBlockEntry } from '@/lib/commerceEvents';
 import { fetchSellerMinOrders, minOrderShortfall, minOrderMessage } from '@/lib/minOrder';
@@ -2336,7 +2337,9 @@ export default function HomePage() {
 
             // 2. Deep Links (Custom Scheme Auth)
             appUrlListener = await App.addListener('appUrlOpen', async (data) => {
-                console.log('[DeepLink] App opened with URL:', data.url);
+                // Path only: the query and fragment of an auth link carry
+                // one-time tokens, which must not reach the device log.
+                console.log('[DeepLink] App opened with URL:', data.url.split(/[?#]/)[0]);
 
                 try {
                     const { Browser } = await import('@capacitor/browser');
@@ -2351,13 +2354,25 @@ export default function HomePage() {
                 // tab. A deep-link open IS the user's click (mail scanners
                 // fetch URLs but never fire Android intents), so verify
                 // immediately rather than showing the web page's button.
+                //
+                // Except when someone is already signed in. Any app or page
+                // can fire this link at us, and redeeming it would replace
+                // the current account with whichever one the link belongs to
+                // (lib/authLinkGuard.ts). In that case hand over to the web
+                // page, where the swap takes a deliberate press on a screen
+                // that says so.
                 try {
                     const appLink = new URL(data.url);
-                    if (appLink.pathname === '/auth/confirm') {
+                    if (appLink.pathname === '/auth/confirm' && isOwnHttpsLink(appLink)) {
                         const tokenHash = appLink.searchParams.get('token_hash');
                         const otpType = appLink.searchParams.get('type') || 'email';
                         if (tokenHash) {
                             const supabase = createClient();
+                            const { data: { session: currentSession } } = await supabase.auth.getSession();
+                            if (currentSession) {
+                                window.location.href = `/auth/confirm${appLink.search}`;
+                                return;
+                            }
                             const { error: verifyErr } = await supabase.auth.verifyOtp({
                                 type: otpType as 'email' | 'signup' | 'recovery' | 'invite' | 'magiclink' | 'email_change',
                                 token_hash: tokenHash,
@@ -2628,6 +2643,17 @@ export default function HomePage() {
                                 if (accessToken) {
                                     console.log('[DeepLink] Access Token found in hash (Implicit Flow)');
                                     const supabase = createClient();
+                                    // A link carrying ready-made tokens must never
+                                    // replace a signed-in account with a different
+                                    // one (lib/authLinkGuard.ts). The same account
+                                    // refreshing itself is fine; so is signing in
+                                    // from signed-out.
+                                    const { data: { session: currentSession } } = await supabase.auth.getSession();
+                                    if (currentSession && currentSession.user.id !== jwtSubject(accessToken)) {
+                                        console.warn('[DeepLink] Refused a token link for a different account');
+                                        showToast(t('toast.signedInElsewhere'), 'error');
+                                        return;
+                                    }
                                     const { error: setSessionError } = await supabase.auth.setSession({
                                         access_token: accessToken,
                                         refresh_token: params.get('refresh_token') || '',

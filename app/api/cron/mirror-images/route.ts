@@ -14,6 +14,7 @@
  * any overflow is picked up on the next run (the work is idempotent).
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -38,7 +39,7 @@ function sourceUrl(row: { image_small: string | null; image_large: string | null
 }
 
 export async function GET(request: NextRequest) {
-  if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (request.headers.get('authorization') !== expectedCronAuth()) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 

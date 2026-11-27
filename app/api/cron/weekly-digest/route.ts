@@ -18,6 +18,7 @@
  * Auth: Vercel Cron `Authorization: Bearer ${CRON_SECRET}`.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { sendWeeklyDigestNotification, type WeeklyDigest } from '@/lib/courier';
@@ -60,7 +61,7 @@ async function readAll<T>(
 }
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

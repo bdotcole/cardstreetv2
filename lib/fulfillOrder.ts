@@ -60,8 +60,18 @@ export interface FulfillmentResult {
  * impossible — that order needs a human (refund), so page Sentry loudly
  * instead of staying silent.
  *
+ * Only within RESURRECT_WINDOW_MS of the checkout. A declined card leaves its
+ * PaymentIntent confirmable indefinitely, so without a limit a buyer could
+ * hold the client secret, wait for the seller to raise the price on the same
+ * listing, then confirm and have the order revived at the old price (2026-11
+ * audit). The race this function exists for is over within minutes, and a
+ * PromptPay QR does not stay payable for days, so a payment landing later than
+ * this is not that race: it is refused and paged for a refund instead.
+ *
  * @returns true if at least one order was revived to pending_payment.
  */
+const RESURRECT_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 async function resurrectCancelledOrders(
     supabase: SupabaseClient,
     transferGroup: string,
@@ -69,7 +79,7 @@ async function resurrectCancelledOrders(
 ): Promise<boolean> {
     const { data: zombies } = await supabase
         .from('orders')
-        .select('id, listing_id')
+        .select('id, listing_id, created_at')
         .eq('transfer_group', transferGroup)
         .eq('status', 'cancelled')
         .is('payment_id', null)
@@ -79,6 +89,21 @@ async function resurrectCancelledOrders(
 
     let revived = 0;
     for (const zombie of zombies) {
+        // Written so an unreadable date also refuses (NaN < n is false).
+        const ageMs = Date.now() - new Date(zombie.created_at as string).getTime();
+        if (!(ageMs < RESURRECT_WINDOW_MS)) {
+            console.error(
+                `[Fulfillment] Payment ${paymentId} settled for order ${zombie.id}, cancelled long ago ` +
+                `(checkout ${zombie.created_at}). Not revived. Manual refund required.`
+            );
+            Sentry.captureMessage('Paid payment for a long-cancelled order — not revived, manual refund required', {
+                level: 'error',
+                tags: { handler: 'fulfill-order', kind: 'zombie_stale' },
+                extra: { orderId: zombie.id, listingId: zombie.listing_id, createdAt: zombie.created_at, transferGroup, paymentId },
+            });
+            continue;
+        }
+
         // Take the listing reservation back. CAS on 'active' so a listing that
         // was legitimately re-sold (or delisted) in the meantime is never
         // clobbered — that case is unrecoverable here and needs a refund.

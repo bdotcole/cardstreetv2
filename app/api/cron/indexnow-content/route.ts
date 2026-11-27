@@ -22,6 +22,7 @@
  * never be able to take a route down.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { GUIDES } from '@/lib/guides';
 import { submitUrlsToIndexNow } from '@/lib/indexNow';
@@ -48,7 +49,7 @@ function isFresh(iso: string, nowMs: number): boolean {
 }
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

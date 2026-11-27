@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next'
 import { headers, cookies } from 'next/headers'
 import './globals.css'
@@ -143,7 +144,7 @@ export default async function RootLayout({
                 <script
                     type="application/ld+json"
                     dangerouslySetInnerHTML={{
-                        __html: JSON.stringify({
+                        __html: jsonLdScript({
                             '@context': 'https://schema.org',
                             '@graph': [
                                 {

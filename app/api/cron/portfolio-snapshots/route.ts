@@ -1,3 +1,4 @@
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 
@@ -27,7 +28,7 @@ interface SnapshotRow {
 
 export async function GET(request: NextRequest) {
     const authHeader = request.headers.get('authorization');
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (authHeader !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

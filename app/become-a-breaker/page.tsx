@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { createClient } from '@/lib/supabase/server';
 import {
@@ -132,7 +133,7 @@ export default async function BecomeABreakerPage() {
         <>
             <script
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(buildJsonLd(pathLocale)) }}
+                dangerouslySetInnerHTML={{ __html: jsonLdScript(buildJsonLd(pathLocale)) }}
             />
             <BecomeABreakerContent prefix={localePrefix(pathLocale)} prefill={prefill} />
         </>

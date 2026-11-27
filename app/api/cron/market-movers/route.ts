@@ -1,3 +1,4 @@
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createClient } from '@supabase/supabase-js';
@@ -18,7 +19,7 @@ export const maxDuration = 120;
 const WINDOWS = [1, 7];
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

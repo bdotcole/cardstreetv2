@@ -1623,7 +1623,12 @@
             "inAppDesc": "The app couldn't start the camera on this device — the browser can.",
             "openInBrowser": "Open in browser",
             "copyLink": "Copy link",
-            "rotateHint": "Rotate your phone sideways to fill the stream"
+            "rotateHint": "Rotate your phone sideways to fill the stream",
+            "startTitle": "Use this phone as the table camera",
+            "startTitleMain": "Use this phone as the face camera",
+            "startDesc": "This phone's camera goes live on the show as soon as you tap Start.",
+            "startDescMic": "This phone's camera and microphone go live on the show as soon as you tap Start.",
+            "start": "Start camera"
         },
         "types": {
             "personal_break": "Personal break",
@@ -1870,6 +1875,7 @@
         "authFailed": "Authentication failed",
         "loginFailed": "Login failed",
         "signedIn": "Signed in successfully",
+        "signedInElsewhere": "You are already signed in. Sign out first to use this link.",
         "unknownError": "Unknown error"
     },
     "sellerState": {

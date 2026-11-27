@@ -26,7 +26,10 @@ if (fs.existsSync(envPath)) {
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const API_URL = 'https://api.pokemontcg.io/v2';
-const POKEMON_API_KEY = '03760b8b-36b7-429b-96d2-43b96b1fdec2';
+// Key comes from the environment (.env.local is loaded above); never commit
+// one (public repo). pokemontcg.io also answers without a key, at a lower
+// rate limit.
+const POKEMON_API_KEY = process.env.POKEMONTCG_API_KEY ?? '';
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
     console.error('❌ Missing Supabase credentials');

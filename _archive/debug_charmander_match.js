@@ -9,7 +9,7 @@ async function fetchJustTCGPrice(cardName, targetSet, cardNumber) {
     try {
         const response = await fetch(url, {
             headers: {
-                'x-api-key': process.env.JUSTTCG_API_KEY || 'tcg_321c4596652b46d19de533a7518912ca',
+                'x-api-key': process.env.JUSTTCG_API_KEY,
             },
         });
 

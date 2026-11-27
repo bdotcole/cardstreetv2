@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { getSetBrowserData } from '@/lib/setPageData';
@@ -63,7 +64,7 @@ export default async function DesktopSetsIndexPage() {
 
     return (
         <div>
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(jsonLd) }} />
             <h1 className="text-2xl font-black text-white">{lang === 'EN' ? 'Trading Card Sets' : 'ชุดการ์ดทั้งหมด'}</h1>
             <p className="text-sm text-slate-400 mt-1">
                 {lang === 'EN'

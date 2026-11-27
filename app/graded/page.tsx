@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { buildAlternates, localePrefix, localizedUrl, requestPathLocale, BASE_URL, DEFAULT_OG_IMAGE } from '@/lib/i18nRouting';
 import GradedContent from './GradedContent';
@@ -151,7 +152,7 @@ export default async function GradedPage() {
                 <script
                     key={block['@type'] as string}
                     type="application/ld+json"
-                    dangerouslySetInnerHTML={{ __html: JSON.stringify(block) }}
+                    dangerouslySetInnerHTML={{ __html: jsonLdScript(block) }}
                 />
             ))}
             {/* Links follow the URL prefix, never the cs_lang cookie. */}

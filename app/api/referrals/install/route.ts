@@ -25,6 +25,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { isValidSlugFormat, isValidInstallId } from '@/lib/referrals';
 import { checkRateLimit, requestIp } from '@/lib/rateLimit';
+import { mayCountPartnerDownload } from '@/lib/partnerDownloadGuard';
 
 export async function POST(request: NextRequest) {
     try {
@@ -59,6 +60,16 @@ export async function POST(request: NextRequest) {
 
         if (!partner) {
             return NextResponse.json({ counted: false, reason: 'invalid_partner' });
+        }
+
+        // An install id is minted on the device and cannot be verified here, so
+        // the hourly limit above still let one address add 240 a day to a
+        // partner's fee tier. The shared daily limits (per address per partner,
+        // and per partner) bound it. Checked before the insert so a refused
+        // report does not burn the device's install id; 429 so a real device
+        // behind a busy address reports again on a later launch.
+        if (!(await mayCountPartnerDownload(partner.id, requestIp(request)))) {
+            return NextResponse.json({ error: 'Rate limited' }, { status: 429 });
         }
 
         const { error: insertErr } = await admin.from('partner_downloads').insert({

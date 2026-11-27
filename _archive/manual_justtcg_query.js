@@ -60,7 +60,7 @@ async function checkPrice(cardName) {
 
 // Check problematic cards with me01 simulation
 async function checkPriceSimulated(cardName, targetSet, cardNumber) {
-    const justTcgApiKey = process.env.JUSTTCG_API_KEY || 'tcg_0b676c7d68074ec2ba032430a5868f9a';
+    const justTcgApiKey = process.env.JUSTTCG_API_KEY;
     console.log('Using API Key:', justTcgApiKey);
 
     console.log(`Checking price for: "${cardName}" (Set: ${targetSet}, Number: ${cardNumber})`);

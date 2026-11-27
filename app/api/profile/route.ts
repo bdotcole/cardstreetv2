@@ -94,7 +94,18 @@ export async function PATCH(request: NextRequest) {
 
         // Prepare profile update
         const profileUpdate: any = {}
-        if (display_name !== undefined) profileUpdate.display_name = display_name
+        if (display_name !== undefined) {
+            // The shop name is shown to every visitor, in emails and in the
+            // pages' structured data, so it is stored as plain text: no angle
+            // brackets or control characters, and a sane length. (The same
+            // strip runs in the database for writes that skip this route.)
+            if (display_name !== null && typeof display_name !== 'string') {
+                return NextResponse.json({ error: 'Invalid name.' }, { status: 400 })
+            }
+            profileUpdate.display_name = display_name === null
+                ? null
+                : display_name.replace(/[<>\u0000-\u001f\u007f]/g, '').trim().slice(0, 80)
+        }
         if (phone_number !== undefined) {
             // Allow clearing the phone (so a user with no number can still edit
             // other fields — e.g. bio-only saves), but reject a non-empty value

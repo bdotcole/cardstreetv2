@@ -108,10 +108,19 @@ export const sentryFetch = async (input: RequestInfo | URL, init?: RequestInit):
                         return response;
                     }
 
-                    let parsedBody = undefined;
+                    // Report the SHAPE of the request, never its values. The body
+                    // used to be attached whole, so a 429 or 5xx on sign-in or
+                    // sign-up sent the email and password to Sentry, a token
+                    // refresh sent the refresh token, and a rejected profile
+                    // write sent the phone and address (2026-11 audit). Field
+                    // names are enough to see which write failed; auth bodies
+                    // are left out entirely.
+                    let requestFields: string[] | undefined = undefined;
                     try {
-                        if (init?.body && typeof init.body === 'string') {
-                            parsedBody = JSON.parse(init.body);
+                        if (!/\/auth\/v1\//.test(urlStr) && init?.body && typeof init.body === 'string') {
+                            const parsed = JSON.parse(init.body);
+                            const sample = Array.isArray(parsed) ? parsed[0] : parsed;
+                            if (sample && typeof sample === 'object') requestFields = Object.keys(sample);
                         }
                     } catch (e) { /* ignore body parse errors */ }
 
@@ -120,7 +129,7 @@ export const sentryFetch = async (input: RequestInfo | URL, init?: RequestInit):
                             url: urlStr,
                             status: response.status,
                             supabaseError: errorData,
-                            requestBody: parsedBody,
+                            requestFields,
                             method: init?.method || 'GET'
                         },
                         tags: {

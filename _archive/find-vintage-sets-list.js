@@ -2,7 +2,11 @@ import fetch from 'node-fetch';
 import process from 'process';
 
 async function findJustTcgSets() {
-    const apiKey = 'tcg_321c4596652b46d19de533a7518912ca';
+    // Key comes from the environment; never commit one (public repo).
+
+    const apiKey = process.env.JUSTTCG_API_KEY;
+
+    if (!apiKey) throw new Error('Set JUSTTCG_API_KEY in the environment.');
 
     const res = await fetch(`https://api.justtcg.com/v1/sets?game=pokemon`, {
         headers: { 'x-api-key': apiKey }

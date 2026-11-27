@@ -21,6 +21,7 @@
  * Auth: Vercel Cron `Authorization: Bearer ${CRON_SECRET}`.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { sendVaultDemandNotification } from '@/lib/courier';
@@ -39,7 +40,7 @@ interface WishRow { card_id: string; user_id: string }
 interface ItemRow { collection_id: string; card_id: string; card_data: { name?: string; marketPrice?: number } | null }
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

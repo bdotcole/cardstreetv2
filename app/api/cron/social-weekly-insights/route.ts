@@ -9,6 +9,7 @@
  * brand so one brand's problem never blocks the other's email.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { produceWeeklyReport, insightsRecipient } from '@/lib/social/insights';
@@ -18,7 +19,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     const sp = request.nextUrl.searchParams;

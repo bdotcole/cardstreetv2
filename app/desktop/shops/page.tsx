@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
@@ -83,7 +84,7 @@ export default async function ShopsDirectoryPage() {
 
     return (
         <div>
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdScript(jsonLd) }} />
 
             <nav className="text-xs text-slate-500 mb-6" aria-label="Breadcrumb">
                 <Link href={prefix || '/'} className="hover:text-slate-300 transition-colors">Cardstreet</Link>

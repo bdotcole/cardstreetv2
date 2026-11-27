@@ -18,6 +18,7 @@
  * nodejs runtime + CRON_SECRET bearer auth, matching the other crons.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -39,7 +40,7 @@ const TIME_BUDGET_MS = 100_000; // stop well before the 120s ceiling
 const MAX_ORDERS = 200;
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

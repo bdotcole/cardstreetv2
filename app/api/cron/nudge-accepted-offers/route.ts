@@ -19,6 +19,7 @@
  * app/api/cron/stripe-setup-nudge/route.ts and app/api/cron/expire-offers.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -46,7 +47,7 @@ const BATCH_LIMIT = 50;
 const TIME_BUDGET_MS = 50_000;
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     if (process.env.NEXT_PUBLIC_ENABLE_OFFERS !== '1') {

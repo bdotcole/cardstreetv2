@@ -16,15 +16,19 @@
  * honors both — so the template switch needs no coordination window.
  *
  * On Android with the app installed, cardstreet.app App Links route this URL
- * into the native app instead; the appUrlOpen handler in app/page.tsx has a
- * matching /auth/confirm branch (a deep-link open is itself the user's click,
- * so it verifies immediately).
+ * into the native app instead; the appUrlOpen handler in
+ * components/MobileHome.tsx has a matching /auth/confirm branch (a deep-link
+ * open is itself the user's click, so it verifies immediately). The one
+ * exception: when someone is already signed in, the app sends them HERE
+ * instead, because any app or page can fire that link and redeeming it at once
+ * would silently swap the account (lib/authLinkGuard.ts). This page then says
+ * so before the press.
  *
  * Bilingual inline copy (TH first): reachable straight from an email, so no
  * language cookie may exist yet.
  */
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Loader2, MailCheck, ShieldAlert } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -39,6 +43,18 @@ function ConfirmInner() {
 
     const [state, setState] = useState<'idle' | 'working' | 'error'>('idle');
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+    // Someone is already signed in on this device. Pressing the button will
+    // sign them in to whichever account the link belongs to, so say that
+    // first: a link sent by someone else would otherwise swap accounts unseen.
+    const [alreadySignedIn, setAlreadySignedIn] = useState(false);
+    useEffect(() => {
+        let cancelled = false;
+        createClient().auth.getSession()
+            .then(({ data }) => { if (!cancelled && data.session) setAlreadySignedIn(true); })
+            .catch(() => { /* no session info: show the page without the note */ });
+        return () => { cancelled = true; };
+    }, []);
 
     const confirm = async () => {
         setState('working');
@@ -106,6 +122,18 @@ function ConfirmInner() {
                                 ? 'Press the button below to verify it\'s you and set a new password.'
                                 : 'Press the button below to confirm your email and start using Cardstreet.'}
                         </p>
+                        {alreadySignedIn && (
+                            <div className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-left">
+                                <p className="text-amber-200 text-xs leading-relaxed">
+                                    คุณเข้าสู่ระบบบนอุปกรณ์นี้อยู่แล้ว หากลิงก์นี้เป็นของบัญชีอื่น
+                                    การกดยืนยันจะสลับไปใช้บัญชีนั้น
+                                </p>
+                                <p className="text-amber-200/70 text-[11px] leading-relaxed mt-1">
+                                    You are already signed in on this device. If this link belongs to a
+                                    different account, confirming will switch you to it.
+                                </p>
+                            </div>
+                        )}
                         <button
                             onClick={confirm}
                             disabled={state === 'working'}

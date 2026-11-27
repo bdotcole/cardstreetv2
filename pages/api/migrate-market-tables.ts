@@ -3,6 +3,7 @@
  * GET /api/migrate-market-tables
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { createClient } from '@supabase/supabase-js';
 import type { NextApiRequest, NextApiResponse } from 'next';
 
@@ -19,7 +20,7 @@ export default async function handler(
 
     // Optional: Add authentication check
     const authHeader = req.headers.authorization;
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (authHeader !== expectedCronAuth()) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 

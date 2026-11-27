@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -137,7 +138,7 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
         <>
             <script
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(buildJsonLd(landing, game.name, newest, pathLocale)) }}
+                dangerouslySetInnerHTML={{ __html: jsonLdScript(buildJsonLd(landing, game.name, newest, pathLocale)) }}
             />
 
             <nav className="text-xs text-slate-500 mb-6" aria-label="Breadcrumb">

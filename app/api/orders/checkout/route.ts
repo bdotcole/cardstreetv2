@@ -40,6 +40,7 @@ import { isFeatureEnabled } from '@/lib/betaAuth';
 import { distributeVoucherDiscount, voucherDiscountSatang } from '@/lib/rewardTiers';
 import type { VoucherItemRow } from '@/lib/rewards';
 import { getRequestCountry, isPurchaseAllowedFromCountry } from '@/lib/geo';
+import { checkRateLimit } from '@/lib/rateLimit';
 import {
     BUYER_REQUIRED_PROFILE_FIELDS,
     checkBuyerProfileComplete,
@@ -83,6 +84,27 @@ export async function POST(req: Request) {
                     country: buyerCountry,
                 },
                 { status: 403 },
+            );
+        }
+
+        // ─── Rate limit ───
+        // Every call reserves up to 50 listings (active -> sold) before any
+        // payment exists, and this route had no brake: a script could take a
+        // whole shop off the market in a loop without ever paying (2026-11
+        // audit). A real buyer presses Pay a handful of times, re-quotes and
+        // retries included, so these ceilings sit far above honest use. The
+        // limiter fails open: an outage must never block a purchase.
+        const [burst, daily] = await Promise.all([
+            checkRateLimit(`order-checkout:${buyerId}`, { windowSeconds: 10 * 60, max: 10 }),
+            checkRateLimit(`order-checkout-day:${buyerId}`, { windowSeconds: 24 * 60 * 60, max: 40 }),
+        ]);
+        if (!burst.allowed || !daily.allowed) {
+            return NextResponse.json(
+                {
+                    error: 'Too many checkout attempts. Please wait a few minutes and try again.',
+                    code: 'RATE_LIMITED',
+                },
+                { status: 429 },
             );
         }
 

@@ -18,6 +18,7 @@
  * double-send.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { sendFirstListingNudgeEmail } from '@/lib/courier';
@@ -30,7 +31,7 @@ const SETTLE_HOURS = 24;
 const BATCH_LIMIT = 40;
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 

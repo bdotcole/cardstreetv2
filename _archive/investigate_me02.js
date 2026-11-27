@@ -33,7 +33,7 @@ async function run() {
     // Search for Charmander Flashfire specifically
     const url = `https://api.justtcg.com/v1/cards/search?q=Charmander&game=pokemon&language=en`;
     try {
-        const response = await fetch(url, { method: 'GET', headers: { 'x-api-key': 'tcg_321c4596652b46d19de533a7518912ca' } });
+        const response = await fetch(url, { method: 'GET', headers: { 'x-api-key': process.env.JUSTTCG_API_KEY } });
         const data = await response.json();
         const flashfire = data.data.find(c => c.name.includes('Flashfire') || c.id.includes('flashfire'));
         if (flashfire) {

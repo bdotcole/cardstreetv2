@@ -1,3 +1,4 @@
+import { jsonLdScript } from '@/lib/jsonLd';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -117,7 +118,7 @@ export default async function DesktopSetPage({ params }: { params: Promise<{ set
         <div>
             <script
                 type="application/ld+json"
-                dangerouslySetInnerHTML={{ __html: JSON.stringify(buildItemListJsonLd(set, cards, lang, pathLocale)) }}
+                dangerouslySetInnerHTML={{ __html: jsonLdScript(buildItemListJsonLd(set, cards, lang, pathLocale)) }}
             />
 
             <nav className="text-sm text-slate-500">

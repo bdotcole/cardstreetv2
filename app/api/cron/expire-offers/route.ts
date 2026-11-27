@@ -9,6 +9,7 @@
  * skips, so the schedule is inert until launch.
  */
 
+import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -20,7 +21,7 @@ export const maxDuration = 60;
 const TIME_BUDGET_MS = 50_000;
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
     if (process.env.NEXT_PUBLIC_ENABLE_OFFERS !== '1') {

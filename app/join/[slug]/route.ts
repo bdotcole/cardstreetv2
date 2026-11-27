@@ -29,6 +29,8 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { getAppBaseUrl } from '@/lib/stripe';
 import { REF_COOKIE, REF_COOKIE_MAX_AGE_SECONDS, isValidSlugFormat } from '@/lib/referrals';
 import { storeDestinationFor, deviceTypeFromUA } from '@/lib/appLinks';
+import { checkRateLimit, requestIp } from '@/lib/rateLimit';
+import { mayCountPartnerDownload } from '@/lib/partnerDownloadGuard';
 
 export async function GET(
     request: NextRequest,
@@ -64,15 +66,25 @@ export async function GET(
     const deviceType = deviceTypeFromUA(userAgent);
     const country = request.headers.get('x-vercel-ip-country') || null;
 
+    const ip = requestIp(request);
+
     // Click logging is best-effort: a DB hiccup must never break the redirect
-    // a customer just scanned a QR code for.
+    // a customer just scanned a QR code for. Capped per address so a script
+    // looping this public URL cannot fill partner_downloads; past the cap the
+    // redirect still happens, only the analytics row is skipped.
     try {
-        await admin.from('partner_downloads').insert({
-            partner_id: partner.id,
-            event_type: 'click',
-            device_type: deviceType,
-            country,
+        const { allowed: logClick } = await checkRateLimit(`join-click:${ip}`, {
+            windowSeconds: 3600,
+            max: 60,
         });
+        if (logClick) {
+            await admin.from('partner_downloads').insert({
+                partner_id: partner.id,
+                event_type: 'click',
+                device_type: deviceType,
+                country,
+            });
+        }
     } catch (err) {
         console.error('[Join] Failed to log referral click:', err);
     }
@@ -83,9 +95,14 @@ export async function GET(
     // and bump total_downloads. Android is NOT counted here: its exact install
     // is confirmed later via the Play Install Referrer (/api/referrals/install),
     // so counting a store visit too would double-count.
+    //
+    // The cookie only spares an honest repeat scan a limiter round trip. It is
+    // sent by the caller, so it is NOT the control: total_downloads sets the
+    // partner fee tier, and the server-side limits in
+    // lib/partnerDownloadGuard.ts are what bound it.
     const dedupeCookie = `cs_dl_${slug}`;
     const alreadyCounted = request.cookies.get(dedupeCookie)?.value === '1';
-    if (deviceType === 'ios' && !alreadyCounted) {
+    if (deviceType === 'ios' && !alreadyCounted && (await mayCountPartnerDownload(partner.id, ip))) {
         try {
             await admin.from('partner_downloads').insert({
                 partner_id: partner.id,
