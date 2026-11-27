@@ -3,6 +3,7 @@ import * as Sentry from '@sentry/nextjs'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendSupportDigestEmail } from '@/lib/courier'
 import { buildSupportDigest } from '@/lib/supportDigest.server'
+import { expectedCronAuth } from '@/lib/cronAuth'
 
 /**
  * The morning support report (daily 01:00 UTC = 08:00 Bangkok, see vercel.json).
@@ -23,7 +24,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 export async function GET(request: NextRequest) {
-    if (request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
+    if (request.headers.get('authorization') !== expectedCronAuth()) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
     const dry = request.nextUrl.searchParams.get('dry') === '1'
