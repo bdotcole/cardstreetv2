@@ -1,6 +1,9 @@
 import 'server-only';
 import { cache } from 'react';
+import { unstable_cache } from 'next/cache';
+import { createClient as createPlainClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
+import { sentryFetch } from '@/lib/supabase/sentryFetch';
 import { mapSupabaseCardToInternal } from '@/lib/cardMapper';
 import { normalizeCard } from '@/lib/utils/normalizeCard';
 import { mapSealedRowToProduct, sealedProductToCard, SealedProductRow } from '@/lib/sealedProduct';
@@ -61,52 +64,93 @@ const SIBLING_CANDIDATES = 80;
  * The current shape already does the job it shipped for: every card page gains
  * twelve outlinks and a few hundred characters of card-specific text.
  */
-export const getSetSiblings = cache(
-    async (setId: string | null, excludeId: string): Promise<SiblingCard[]> => {
-        if (!setId) return [];
+const toTile = (card: Card, fromOtherSet: boolean): SiblingCard => ({
+    id: card.id,
+    name: card.name,
+    number: card.number ?? null,
+    rarity: card.rarity ?? null,
+    // Thumbnails always use image_small; image_large in a grid was
+    // the single biggest cause of slow set loads (see CLAUDE.md).
+    imageSmall: card.images?.small ?? null,
+    marketPrice: card.marketPrice || null,
+    ...(fromOtherSet ? { fromOtherSet: true } : {}),
+});
 
-        const supabase = await createClient();
-        const { data } = await supabase
+/** How long a set's sibling window is reused before it is read again. */
+const SIBLING_WINDOW_TTL_SECONDS = 3600;
+
+/**
+ * The first rows of a set as tiles, in id order, shared by every card page of
+ * that set for an hour.
+ *
+ * Every card in a set draws its block from the same window (see getSetSiblings),
+ * yet each page view used to run the 80-row query and price mapping again; card
+ * pages are the most requested pages on the site, most of it crawlers walking a
+ * set card by card. One row more than a page needs, because the cached window
+ * cannot leave out the card being viewed; getSetSiblings drops it afterwards.
+ *
+ * A cookie-less client, since a cross-request cache cannot read cookies and the
+ * catalog reads the same for every visitor. A failed read throws so that it is
+ * not kept for the hour.
+ */
+const loadSiblingWindow = unstable_cache(
+    async (setId: string): Promise<SiblingCard[]> => {
+        const supabase = createPlainClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+            { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch: sentryFetch } },
+        );
+        const { data, error } = await supabase
             .from('pokemon_cards')
             // Explicit columns (never select('*') — raw_data is tens of KB per
             // row) and .eq, not .ilike, so the b-tree index on set_id is used.
             .select(CATALOG_SELECT)
             .eq('set_id', setId)
-            .neq('id', excludeId)
             // Explicit order so the window is deterministic — without it the
             // block can differ between two renders of the same page.
             .order('id', { ascending: true })
-            .limit(SIBLING_CANDIDATES);
+            .limit(SIBLING_CANDIDATES + 1);
+        if (error) throw new Error(`sibling window for ${setId}: ${error.message}`);
+        return (data || []).map((row) => toTile(mapSupabaseCardToInternal(row), false));
+    },
+    ['card-set-sibling-window-v1'],
+    { revalidate: SIBLING_WINDOW_TTL_SECONDS },
+);
+
+export const getSetSiblings = cache(
+    async (setId: string | null, excludeId: string): Promise<SiblingCard[]> => {
+        if (!setId) return [];
+
+        let windowTiles: SiblingCard[] = [];
+        try {
+            windowTiles = await loadSiblingWindow(setId);
+        } catch (err) {
+            // The block is extra content; the card page must render without it.
+            console.error('[CardPage] sibling window failed:', err);
+        }
 
         const seen = new Set<string>();
         // Sets carry one row per rarity of the same print, so a naive slice can
         // render the same card name three times in a row.
-        const dedupe = (card: Card) => {
+        const dedupe = (card: { name: string; number?: string | null }) => {
             const key = `${card.name}|${card.number ?? ''}`;
             if (seen.has(key)) return false;
             seen.add(key);
             return true;
         };
-        const toTile = (card: Card, fromOtherSet: boolean): SiblingCard => ({
-            id: card.id,
-            name: card.name,
-            number: card.number ?? null,
-            rarity: card.rarity ?? null,
-            // Thumbnails always use image_small; image_large in a grid was
-            // the single biggest cause of slow set loads (see CLAUDE.md).
-            imageSmall: card.images?.small ?? null,
-            marketPrice: card.marketPrice || null,
-            ...(fromOtherSet ? { fromOtherSet: true } : {}),
-        });
 
-        const sameSet = (data || [])
-            .map((row) => mapSupabaseCardToInternal(row))
+        // Same 80 candidates the per-card query returned: the window minus this
+        // card, cut back to 80 when this card was not among them.
+        const sameSet = windowTiles
+            .filter((tile) => tile.id !== excludeId)
+            .slice(0, SIBLING_CANDIDATES)
             .filter(dedupe)
             .sort((a, b) => (b.marketPrice || 0) - (a.marketPrice || 0))
-            .slice(0, SIBLING_COUNT)
-            .map((card) => toTile(card, false));
+            .slice(0, SIBLING_COUNT);
 
         if (sameSet.length >= SIBLING_COUNT) return sameSet;
+
+        const supabase = await createClient();
 
         // 256 sets in the catalog hold six cards or fewer, and a set of one
         // yields nothing at all — which drops the page back to ~700 characters

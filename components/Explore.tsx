@@ -23,7 +23,6 @@ import { useCardRequest } from '@/lib/hooks/useCardRequest';
 interface ExploreProps {
   onSelectCard: (card: Card) => void;
   searchRequest?: { term: string, timestamp: number } | null;
-  localListings?: any[];
   currency?: string;
   exchangeRate?: number;
   // Enables Add to Vault on sealed products (cards get it via CardDetails).
@@ -50,7 +49,7 @@ function preferredLanguageForGame(gameId: string, uiIsThai: boolean): GameLangua
   return defaultLanguageForGame(gameId);
 }
 
-const Explore: React.FC<ExploreProps> = ({ onSelectCard, searchRequest, localListings = [], currency = 'THB', exchangeRate = 1, onAddToCollection, onSelectShop, signedIn, onRequireAuth }) => {
+const Explore: React.FC<ExploreProps> = ({ onSelectCard, searchRequest, currency = 'THB', exchangeRate = 1, onAddToCollection, onSelectShop, signedIn, onRequireAuth }) => {
   const { t, isThai } = useTranslation();
   const cardRequest = useCardRequest({ signedIn, onRequireAuth });
   const [selectedGame, setSelectedGame] = useState<string>('pokemon');
@@ -281,9 +280,9 @@ const Explore: React.FC<ExploreProps> = ({ onSelectCard, searchRequest, localLis
   const currencySymbol = CURRENCY_SYMBOLS[currency] || currency;
 
   // Active listings for the cards currently on screen, fetched per card-id
-  // batch. localListings (the 50 newest sitewide) alone is not enough: any
-  // listing older than that window would lose its "Buy from" overlay here
-  // while still being live in the marketplace tab.
+  // batch: the one source of the "Buy from" overlay. It runs again whenever the
+  // grid changes and whenever this tab is opened (Explore unmounts on a tab
+  // switch), which is as fresh as the overlay needs to be.
   const [gridListings, setGridListings] = useState<Array<{ id: string; card_id: string; price: number }>>([]);
   const gridListingsReqIdRef = useRef(0);
   useEffect(() => {
@@ -300,8 +299,8 @@ const Explore: React.FC<ExploreProps> = ({ onSelectCard, searchRequest, localLis
   const listingMap = useMemo(() => {
     const map = new Map<string, { count: number; minPrice: number }>();
     const seen = new Set<string>();
-    for (const l of [...gridListings, ...localListings] as any[]) {
-      const key = l.card_id || l.card_data?.id;
+    for (const l of gridListings) {
+      const key = l.card_id;
       if (!key) continue;
       if (l.id) {
         if (seen.has(l.id)) continue;
@@ -316,7 +315,7 @@ const Explore: React.FC<ExploreProps> = ({ onSelectCard, searchRequest, localLis
       }
     }
     return map;
-  }, [localListings, gridListings]);
+  }, [gridListings]);
 
   // Handle scroll for back-to-top button
   const handleScroll = () => {

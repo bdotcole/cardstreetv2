@@ -463,7 +463,7 @@ const SetTile = memo(function SetTile({
 
     return (
         <Link
-            href={`${pathPrefix}/sets/${set.id}`}
+            href={`${pathPrefix}/sets/${set.id}`} prefetch={false}
             className="group flex flex-col overflow-hidden rounded-2xl border border-white/5 bg-slate-800/40 transition-all hover:-translate-y-0.5 hover:border-brand-cyan/40 hover:shadow-xl hover:shadow-black/30"
         >
             <span className={`relative block bg-white/[0.03] ${tall ? 'h-40' : 'h-28'}`}>

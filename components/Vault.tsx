@@ -51,7 +51,6 @@ interface VaultProps {
   listingTarget: { colId: string, item: UserCollectionItem, card: Card } | null;
   onCancelListing: () => void;
   onPublishListing: (data: any) => void;
-  activeListings?: any[];
   totalValue: number;
   currencySymbol: string;
   currency: string;
@@ -91,7 +90,6 @@ const Vault: React.FC<VaultProps> = ({
   listingTarget,
   onCancelListing,
   onPublishListing,
-  activeListings = [],
   totalValue,
   currencySymbol,
   currency,
@@ -1212,7 +1210,6 @@ const Vault: React.FC<VaultProps> = ({
           onClose={() => { setViewingCard(null); setViewingItem(null); }}
           onToggleWishlist={onToggleWishlist}
           onAddToCollection={onAddToCollection}
-          listings={activeListings}
           currency={currency}
           exchangeRate={exchangeRate}
         />
@@ -1297,7 +1294,6 @@ const Vault: React.FC<VaultProps> = ({
               </div>
             )
           }
-          listings={activeListings}
           currency={currency}
           exchangeRate={exchangeRate}
         />

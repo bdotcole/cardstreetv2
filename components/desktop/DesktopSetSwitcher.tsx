@@ -224,7 +224,7 @@ export default function DesktopSetSwitcher({ set, newer, older, pathPrefix = '' 
                                             <Link
                                                 key={s.id}
                                                 ref={current ? currentRowRef : undefined}
-                                                href={`${pathPrefix}/sets/${s.id}`}
+                                                href={`${pathPrefix}/sets/${s.id}`} prefetch={false}
                                                 onClick={() => setOpen(false)}
                                                 aria-current={current ? 'page' : undefined}
                                                 className={`flex items-center gap-3 rounded-xl px-3 py-2 transition-colors ${current ? 'bg-brand-cyan/15' : 'hover:bg-white/5'}`}

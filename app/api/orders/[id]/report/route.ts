@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse, after } from 'next/server';
+import * as Sentry from '@sentry/nextjs';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { DISPUTE_REASONS, REPORT_WINDOW_DAYS, canReportOrder, type DisputeReason } from '@/lib/orderDisputes';
@@ -93,7 +94,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         details ? `Details: ${details}` : null,
     ].filter(Boolean).join('\n');
 
-    let ticketId: string | null = null;
     let ins = await admin.from('support_tickets')
         .insert({ user_id: user.id, subject, description, category: 'Order' })
         .select('id').single();
@@ -102,8 +102,28 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
             .insert({ user_id: user.id, subject, description, category: 'General' })
             .select('id').single();
     }
-    if (ins.error) console.error('[Orders/Report] ticket insert failed:', ins.error);
-    else ticketId = ins.data.id;
+    // No ticket, no dispute. The ticket is the only thing that tells the team:
+    // the inbox alert is sent for it and the reply thread hangs on it. Moving
+    // the order to 'disputed' without one froze it (no payout, no confirm) with
+    // nobody told. The order is left as it is so the buyer can report again.
+    if (ins.error || !ins.data) {
+        console.error('[Orders/Report] ticket insert failed:', ins.error);
+        Sentry.captureException(ins.error ?? new Error('support ticket insert returned no row'), {
+            tags: { handler: 'orders-report' },
+            extra: { orderId: id, reason },
+        });
+        return NextResponse.json(
+            { error: 'We could not file your report. Please try again.', code: 'TICKET_FAILED' },
+            { status: 503 },
+        );
+    }
+    const ticketId: string = ins.data.id;
+    // A report that does not go through must not leave a ticket about a dispute
+    // that was never opened: the buyer's retry would file a second one.
+    const discardTicket = async () => {
+        const { error } = await admin.from('support_tickets').delete().eq('id', ticketId);
+        if (error) console.error('[Orders/Report] could not remove the unused ticket:', error);
+    };
 
     const now = new Date().toISOString();
     let upd = await admin.from('orders')
@@ -126,18 +146,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     }
     if (upd.error) {
         console.error('[Orders/Report] order update failed:', upd.error);
+        await discardTicket();
         return NextResponse.json({ error: upd.error.message }, { status: 500 });
     }
     if (!upd.data) {
+        await discardTicket();
         return NextResponse.json({ error: 'Order changed while reporting, refresh and try again', code: 'STATE_CHANGED' }, { status: 409 });
     }
 
     // The ticket reaches the support inbox like every other ticket; its alert
     // reads the dispute columns written above, so it is sent after the update.
-    if (ticketId) {
-        const filed = ticketId;
-        after(() => notifySupportInbox(filed, { kind: 'new' }));
-    }
+    after(() => notifySupportInbox(ticketId, { kind: 'new' }));
 
     return NextResponse.json({ ok: true, ticketId });
 }

@@ -1653,8 +1653,7 @@ export default function HomePage() {
         if (acceptedOfferId) notifyOffersChanged();
         setAcceptedOfferId(null);
 
-        // Refresh local state aggressively to hide sold items and show new vault items
-        fetchGlobalListings();
+        // Show the bought cards in the vault straight away.
         refreshCollections();
 
         // Land on the order, not back on the marketplace. A buyer who has just
@@ -1924,53 +1923,12 @@ export default function HomePage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab, user]);
 
-    // Global Active Listings state powered by Supabase
-    const [activeListings, setActiveListings] = useState<MarketplaceListing[]>([]);
-
-    const fetchGlobalListings = async () => {
-        try {
-            // Limit to 50 — used only for the Explore price overlay.
-            // Marketplace manages its own server-side paginated fetch.
-            const listings = await marketplaceService.getActiveListings({ limit: 50 });
-            setActiveListings(listings);
-        } catch (error) {
-            console.error('Failed to fetch global listings:', error);
-        }
-    };
-
-    // Initial fetch + Realtime subscription for live marketplace updates.
-    // The realtime channel fires once per listing INSERT/UPDATE/DELETE; with
-    // burst activity that's a refetch per row, which thrashes the network and
-    // re-renders the whole overlay. Trailing-edge debounce coalesces a burst
-    // into one refetch ~1.5s after the last event.
-    useEffect(() => {
-        fetchGlobalListings();
-
-        const supabase = createClient();
-        let refetchTimer: ReturnType<typeof setTimeout> | null = null;
-        const scheduleRefetch = () => {
-            if (refetchTimer) clearTimeout(refetchTimer);
-            refetchTimer = setTimeout(() => {
-                refetchTimer = null;
-                fetchGlobalListings();
-            }, 1500);
-        };
-
-        const channel = supabase
-            .channel('listings-realtime')
-            .on(
-                'postgres_changes',
-                { event: '*', schema: 'public', table: 'listings' },
-                scheduleRefetch,
-            )
-            .subscribe();
-
-        return () => {
-            if (refetchTimer) clearTimeout(refetchTimer);
-            supabase.removeChannel(channel);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    // The shell holds no listings of its own. It used to keep the 50 newest
+    // sitewide and re-download them over a realtime channel on every listing
+    // change anywhere, for every open app; each screen that shows listings
+    // already fetches exactly the ones it needs (Marketplace its page, Explore
+    // the cards on screen, the card sheet that card's), so that copy only cost
+    // a download at every start and a socket. Do not bring it back.
 
     // Deep link from desktop card URLs: middleware redirects phones hitting
     // /card/<id> to /?card=<id>. Open that card's detail view, then strip the
@@ -2057,7 +2015,6 @@ export default function HomePage() {
                 console.error('[BulkList] failed for', row.card.id, error);
             }
         }
-        await fetchGlobalListings();
         if (created === 0) {
             showToast(needPhotos > 0 ? t('listingPhotos.photosRequired') : t('paymentFlow.listingFailed'), 'error');
         } else if (drafts > 0) {
@@ -2121,10 +2078,7 @@ export default function HomePage() {
         // (the DB trigger holds it); the vault must not badge it as live.
         const isPaused = created?.status === 'paused';
 
-        // 2. Refresh global marketplace listings
-        await fetchGlobalListings();
-
-        // 3. Update local collection item to reflect it is listed
+        // 2. Update local collection item to reflect it is listed
         try {
             await updateCollectionItem(target.colId, target.item.id, {
                 isListing: true,
@@ -2163,8 +2117,6 @@ export default function HomePage() {
                 throw new Error('Listing no longer active');
             }
 
-            // Explore's price overlay; the editor does not wait on it.
-            void fetchGlobalListings();
             if (colId) {
                 // listingPrice is derived from the listings table; merge locally
                 // so the Vault reflects the new ask without a full reload.
@@ -2198,7 +2150,6 @@ export default function HomePage() {
                 await refreshCollections();
                 throw new Error('Listing no longer active');
             }
-            void fetchGlobalListings();
             await refreshCollections();
             showToast(t('vault.quantityUpdated'), 'success');
         } catch (error) {
@@ -2230,9 +2181,6 @@ export default function HomePage() {
                 item.listedGroupKey ?? `${item.cardId}|${item.condition}`,
                 () => marketplaceService.cancelListingForCard(card.id, item.condition),
             );
-
-            // Explore's price overlay. Not awaited: nothing here depends on it.
-            void fetchGlobalListings();
 
             showToast(t('paymentFlow.listingRemoved') || 'Listing removed from the market.', 'success');
         } catch (error) {
@@ -2874,7 +2822,6 @@ export default function HomePage() {
                                 onSelectCard={setSelectedCard}
                                 onSelectShop={(shop) => { void openSellerShop(shop.id, shop); }}
                                 searchRequest={searchRequest}
-                                localListings={activeListings}
                                 currency={currency}
                                 exchangeRate={exchangeRate}
                                 onAddToCollection={handleAddToCollection}
@@ -2924,7 +2871,6 @@ export default function HomePage() {
                                 onMakeOffer={handleMakeOfferListing}
                                 currentUserId={user && user.provider !== 'guest' ? user.id : null}
                                 onRequireAuth={() => { requireAuth(t('authGate.watch')); }}
-                                listings={activeListings}
                                 currency={currency}
                                 exchangeRate={exchangeRate}
                             />
@@ -2976,7 +2922,6 @@ export default function HomePage() {
                                 listingTarget={listingTarget}
                                 onCancelListing={() => setListingTarget(null)}
                                 onPublishListing={handlePublishListing}
-                                activeListings={activeListings}
                                 totalValue={displayValue}
                                 currencySymbol={currencySymbol}
                                 currency={currency}
@@ -3107,7 +3052,6 @@ export default function HomePage() {
                             setBuylistCard(selectedCard);
                             setSelectedCard(null);
                         }}
-                        listings={activeListings}
                         onSellCard={(card) => {
                             setSelectedCard(null);
                             void (async () => {

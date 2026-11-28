@@ -10,6 +10,11 @@ import type { Card } from '@/types';
 
 type SortKey = 'number' | 'price_desc' | 'price_asc';
 
+// The first tiles are on screen when the page opens (one row at the widest
+// grid, three on a phone), so they load with the page instead of waiting for
+// the lazy-load check that every tile below them still uses.
+const EAGER_TILES = 6;
+
 function cardNumber(c: Card): number {
     return parseInt(c.number.split('/')[0].replace(/[^0-9]/g, ''), 10) || 999999;
 }
@@ -81,12 +86,12 @@ export default function DesktopSetCards({ cards, pathPrefix = '' }: { cards: Car
                 <p className="text-slate-500 text-sm mt-10">{t('desktop.browse.noCardsMatch')}</p>
             ) : (
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4 mt-6">
-                    {processed.map((card) => {
+                    {processed.map((card, index) => {
                         const thumb = getThumbnailUrl(card.images?.small || card.imageUrl);
                         return (
                             <Link
                                 key={card.id}
-                                href={`${pathPrefix}/card/${card.id}`}
+                                href={`${pathPrefix}/card/${card.id}`} prefetch={false}
                                 className="group bg-slate-800/40 border border-white/5 rounded-2xl overflow-hidden hover:border-brand-cyan/40 hover:-translate-y-1 hover:shadow-xl hover:shadow-black/40 transition-all"
                             >
                                 <div className="relative aspect-[3/4] bg-brand-darker overflow-hidden">
@@ -95,7 +100,7 @@ export default function DesktopSetCards({ cards, pathPrefix = '' }: { cards: Car
                                         alt={card.name}
                                         fill
                                         sizes="(min-width: 1536px) 15vw, (min-width: 1024px) 20vw, 40vw"
-                                        loading="lazy"
+                                        loading={index < EAGER_TILES ? 'eager' : 'lazy'}
                                         placeholder="blur"
                                         blurDataURL={CARD_BLUR_DATA_URL}
                                         unoptimized={shouldSkipNextOptimization(thumb)}

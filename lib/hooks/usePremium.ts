@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { hasFeature as hasFeaturePure, type PremiumFeature } from '@/lib/entitlements';
+import { hasLocalSession } from '@/lib/supabase/localSession';
 
 /**
  * Client-side premium status (the UX half of the gate; see lib/premiumAuth.ts
@@ -28,6 +29,9 @@ let inflight: Promise<PremiumStatus> | null = null;
 
 async function fetchStatus(): Promise<PremiumStatus> {
   try {
+    // The price chart mounts this hook on every card page. For a visitor with
+    // no session the route answers exactly EMPTY, so the request is skipped.
+    if (!(await hasLocalSession())) return EMPTY;
     const res = await fetch('/api/premium/status');
     if (!res.ok) throw new Error('premium status lookup failed');
     const data = await res.json();

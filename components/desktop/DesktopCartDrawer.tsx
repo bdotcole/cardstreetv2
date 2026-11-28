@@ -71,8 +71,11 @@ export default function DesktopCartDrawer() {
     const [addressForm, setAddressForm] = useState(EMPTY_ADDRESS);
     const [savingAddress, setSavingAddress] = useState(false);
     // Purchases are Thailand-only for now; warm the geo lookup and show a popup
-    // when a non-TH buyer tries to check out.
-    usePurchaseRegion();
+    // when a non-TH buyer tries to check out. Warmed once there is something
+    // to buy: this drawer is in the layout of every catalog page, and looking
+    // the country up for a visitor with an empty cart was a server call per
+    // page view. beginCheckout still awaits the lookup itself.
+    usePurchaseRegion(items.length > 0);
     const [regionBlocked, setRegionBlocked] = useState(false);
 
     const subtotal = items.reduce((sum, i) => sum + i.price, 0);

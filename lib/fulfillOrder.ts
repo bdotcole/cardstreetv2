@@ -443,13 +443,22 @@ export async function fulfillOrdersByTransferGroup(
                                 await supabase.from('collection_items').update({ quantity: quantity - 1 }).eq('id', sellerItem.id);
                             } else {
                                 // The sold row is already 'sold', so this counts only the copies still for sale.
-                                const { count: stillListed } = await supabase
+                                const { count: stillListed, error: countErr } = await supabase
                                     .from('listings')
                                     .select('id', { count: 'exact', head: true })
                                     .eq('seller_id', listing.seller_id)
                                     .eq('card_id', listing.card_id)
                                     .in('status', ['active', 'draft', 'paused']);
-                                if (!stillListed) {
+                                // A failed lookup returns a null count, which is
+                                // not "no copies left". Deleting on it would take
+                                // the vault item out from under copies still for
+                                // sale, the very loss the count is here to stop;
+                                // a sold card left in the vault is the lesser
+                                // error and the seller can remove it.
+                                if (countErr || stillListed === null) {
+                                    console.error('[Fulfillment] could not count the seller\'s remaining listings (vault item kept):', countErr);
+                                    result.errors.push(`Remaining-listing count for listing ${listing.id}: ${countErr?.message ?? 'no count returned'}`);
+                                } else if (stillListed === 0) {
                                     await supabase.from('collection_items').delete().eq('id', sellerItem.id);
                                 }
                             }

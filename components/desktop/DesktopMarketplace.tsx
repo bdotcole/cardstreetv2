@@ -257,7 +257,7 @@ export default function DesktopMarketplace({ pathPrefix = '' }: {
                                 {catalogMatches.map((card) => (
                                     <Link
                                         key={card.id}
-                                        href={`${pathPrefix}/card/${card.id}`}
+                                        href={`${pathPrefix}/card/${card.id}`} prefetch={false}
                                         className="flex items-center gap-3 p-2 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 transition-colors"
                                     >
                                         <span className="w-10 h-14 rounded-md overflow-hidden bg-brand-darker flex-shrink-0">
@@ -359,7 +359,7 @@ function ListingTile({ listing, eager, onMakeOffer, onRequireAuth, pathPrefix = 
         OFFERS_ENABLED && listing.accepts_offers === true && !!user && user.id !== listing.seller_id;
     return (
         <Link
-            href={`${pathPrefix}/card/${listing.card_id}`}
+            href={`${pathPrefix}/card/${listing.card_id}`} prefetch={false}
             className="group bg-slate-800/40 border border-white/5 rounded-2xl overflow-hidden hover:border-brand-cyan/40 hover:-translate-y-1 hover:shadow-xl hover:shadow-black/40 transition-all"
         >
             {/* Extra wrapper lets the snipe badge hang past the image's

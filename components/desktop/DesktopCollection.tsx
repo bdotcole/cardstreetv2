@@ -458,7 +458,7 @@ function CollectionPanel({
                             key={item.id}
                             className="group bg-slate-800/40 border border-white/5 rounded-2xl overflow-hidden hover:border-brand-cyan/40 transition-all relative"
                         >
-                            <Link href={`/card/${card.id}`} className="block">
+                            <Link href={`/card/${card.id}`} prefetch={false} className="block">
                                 <div className="relative aspect-[3/4] bg-brand-darker overflow-hidden">
                                     <Image
                                         src={getThumbnailUrl(card.images?.small || card.imageUrl)}
@@ -560,7 +560,7 @@ function WishlistPanel({
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
                 {wishlist.map((card) => (
                     <div key={card.id} className="group bg-slate-800/40 border border-white/5 rounded-2xl overflow-hidden hover:border-brand-cyan/40 transition-all relative">
-                        <Link href={`/card/${card.id}`} className="block">
+                        <Link href={`/card/${card.id}`} prefetch={false} className="block">
                             <div className="relative aspect-[3/4] bg-brand-darker overflow-hidden">
                                 <Image
                                     src={getThumbnailUrl(card.images?.small || card.imageUrl)}
@@ -802,7 +802,7 @@ function MasterSetDetailView({
                         return (
                             <Link
                                 key={card.id}
-                                href={`/card/${card.id}`}
+                                href={`/card/${card.id}`} prefetch={false}
                                 className={`group relative rounded-xl overflow-hidden border transition-all ${
                                     owned ? 'border-brand-cyan/40' : 'border-white/5'
                                 }`}

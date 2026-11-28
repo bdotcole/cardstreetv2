@@ -154,7 +154,7 @@ export default async function ShopsDirectoryPage() {
                         {shops.map((s) => (
                             <Link
                                 key={s.username}
-                                href={`${prefix}/seller/${encodeURIComponent(s.username)}`}
+                                href={`${prefix}/seller/${encodeURIComponent(s.username)}`} prefetch={false}
                                 className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] hover:border-brand-cyan/40 hover:bg-white/[0.06] transition-colors p-4"
                             >
                                 {s.avatarUrl ? (

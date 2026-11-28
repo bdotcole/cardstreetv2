@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import RewardsHub from '@/components/rewards/RewardsHub';
 import { useRewardsSummary } from '@/lib/hooks/useRewardsSummary';
+import { useDesktopCart } from '@/components/desktop/DesktopCartContext';
 
 /**
  * Desktop mount point for the Rewards Hub.
@@ -18,9 +19,13 @@ import { useRewardsSummary } from '@/lib/hooks/useRewardsSummary';
  */
 export default function DesktopRewardsHost() {
     const [open, setOpen] = useState(false);
+    const { user } = useDesktopCart();
     // Shares the module-level cache with the nav chip: one /api/rewards/summary
     // fetch, and a claim here updates the chip via the hook's change event.
-    const { summary, refresh } = useRewardsSummary(true);
+    // Signed in only, like the chip: this sits in the layout of every catalog
+    // page, and asking for a signed-out visitor was a request that could only
+    // come back 401, once per page view.
+    const { summary, refresh } = useRewardsSummary(!!user);
 
     useEffect(() => {
         const onOpen = () => setOpen(true);

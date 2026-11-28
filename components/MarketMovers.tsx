@@ -118,7 +118,7 @@ export default function MarketMovers({ game = 'all', onSelectCard, pathPrefix = 
                             {body}
                         </button>
                     ) : (
-                        <Link key={card.id} href={`${pathPrefix}/card/${card.id}`} className={tileClass}>
+                        <Link key={card.id} href={`${pathPrefix}/card/${card.id}`} prefetch={false} className={tileClass}>
                             {body}
                         </Link>
                     );

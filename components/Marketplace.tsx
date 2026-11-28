@@ -48,7 +48,6 @@ interface MarketplaceProps {
   currentUserId?: string | null;
   /** Opens the sign-in wall when a guest taps Watch on a tile. */
   onRequireAuth?: () => void;
-  listings?: MarketplaceListing[];   // used only for Explore price overlay, marketplace fetches its own
   currency?: string;
   exchangeRate?: number;
   /**

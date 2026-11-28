@@ -676,7 +676,7 @@ export default function DesktopCardDetail({
                                                 <div className="min-w-0">
                                                     {listing.seller?.username ? (
                                                         <Link
-                                                            href={`${pathPrefix}/seller/${listing.seller.username}`}
+                                                            href={`${pathPrefix}/seller/${listing.seller.username}`} prefetch={false}
                                                             className="block text-sm font-bold text-slate-200 hover:text-brand-cyan truncate transition-colors"
                                                         >
                                                             {listing.seller.display_name || listing.seller.username}
@@ -796,7 +796,7 @@ export default function DesktopCardDetail({
                                 // pathPrefix, not a bare '/', or the /en tree starts
                                 // linking back into Thai again (see e5aaddc).
                                 key={sibling.id}
-                                href={`${pathPrefix}/card/${sibling.id}`}
+                                href={`${pathPrefix}/card/${sibling.id}`} prefetch={false}
                                 className="group block rounded-xl border border-white/10 bg-white/[0.03] hover:border-brand-cyan/40 hover:bg-white/[0.06] transition-colors overflow-hidden"
                             >
                                 <div className="relative aspect-[3/4] bg-brand-darker">

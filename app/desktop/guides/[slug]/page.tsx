@@ -162,7 +162,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
                             {guide.cards.map((c) => (
                                 <Link
                                     key={c.id}
-                                    href={`${prefix}/card/${c.id}`}
+                                    href={`${prefix}/card/${c.id}`} prefetch={false}
                                     className="block rounded-lg border border-white/10 bg-white/[0.03] hover:border-brand-cyan/40 hover:bg-white/[0.06] transition-colors px-4 py-2.5 text-sm font-bold text-white"
                                 >
                                     {c.label}

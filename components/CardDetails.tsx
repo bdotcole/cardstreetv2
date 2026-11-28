@@ -20,7 +20,6 @@ interface CardDetailsProps {
   onToggleWishlist: (card: Card) => void | Promise<void>;
   onShopNow?: () => void;
   onAddToBuylist?: () => void;
-  listings?: any[];
   actionButtons?: React.ReactNode;
   onAddToCart?: (item: any) => void;
   currency?: string;
@@ -47,7 +46,6 @@ const CardDetails: React.FC<CardDetailsProps> = ({
   onToggleWishlist,
   onShopNow,
   onAddToBuylist,
-  listings = [],
   actionButtons,
   onAddToCart,
   currency = 'THB',
@@ -110,11 +108,9 @@ const CardDetails: React.FC<CardDetailsProps> = ({
     return () => { cancelled = true; };
   }, [card?.id]);
 
-  // Active listings for THIS card, fetched from the DB. The `listings` prop is
-  // the 50 newest listings sitewide (Explore's price overlay cache) — a listing
-  // older than that window is still live but absent from it, which used to make
-  // this page claim "no listings" while the marketplace tab showed the card for
-  // sale. The prop is kept as an instant first paint and merged in below.
+  // Active listings for THIS card, fetched from the DB: the only source. The
+  // shell used to pass in the 50 newest listings sitewide as well, which made
+  // this sheet claim "no listings" for anything older than that window.
   const [fetchedListings, setFetchedListings] = useState<any[] | null>(null);
   useEffect(() => {
     if (!card?.id || isVaultView) return;
@@ -126,16 +122,7 @@ const CardDetails: React.FC<CardDetailsProps> = ({
     return () => { cancelled = true; };
   }, [card?.id, isVaultView]);
 
-  const cardListings = useMemo(() => {
-    const matchesCard = (l: any) =>
-      l.card_data?.id === card.id || (l.card_data?.name === card.name && l.card_data?.set === card.set);
-    const local = listings.filter(matchesCard);
-    if (!fetchedListings) return local;
-    // The per-card fetch joins on exact card_id; the prop's name+set fallback
-    // can still catch a listing created against a twin catalog row, so merge.
-    const seen = new Set(fetchedListings.map((l: any) => l.id));
-    return [...fetchedListings, ...local.filter((l: any) => !seen.has(l.id))];
-  }, [fetchedListings, listings, card.id, card.name, card.set]);
+  const cardListings = useMemo<any[]>(() => fetchedListings ?? [], [fetchedListings]);
 
   // Thai Price Adjustment Logic
   const isThaiSet = THAI_SETS.some(s => card.set.includes(s) || s.includes(card.set));

@@ -53,8 +53,14 @@ export function ensurePurchaseRegion(): Promise<PurchaseRegion> {
     return inflight;
 }
 
-/** Warms the cache on mount and exposes the region reactively (null = loading). */
-export function usePurchaseRegion(): PurchaseRegion | null {
+/**
+ * Warms the cache and exposes the region reactively (null = loading).
+ *
+ * `warm` lets a caller hold the lookup back until a purchase is in sight. It
+ * is only a head start: every checkout path awaits ensurePurchaseRegion()
+ * itself, so a lookup that was never warmed is made at the click instead.
+ */
+export function usePurchaseRegion(warm = true): PurchaseRegion | null {
     const [region, setRegion] = useState<PurchaseRegion | null>(cached);
 
     useEffect(() => {
@@ -62,6 +68,7 @@ export function usePurchaseRegion(): PurchaseRegion | null {
             setRegion(cached);
             return;
         }
+        if (!warm) return;
         let active = true;
         ensurePurchaseRegion().then((r) => {
             if (active) setRegion(r);
@@ -69,7 +76,7 @@ export function usePurchaseRegion(): PurchaseRegion | null {
         return () => {
             active = false;
         };
-    }, []);
+    }, [warm]);
 
     return region;
 }

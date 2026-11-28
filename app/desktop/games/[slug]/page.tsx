@@ -208,7 +208,7 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
                             return (
                                 <Link
                                     key={`${s.id}-${s.language}`}
-                                    href={`${prefix}/sets/${s.id}`}
+                                    href={`${prefix}/sets/${s.id}`} prefetch={false}
                                     className="flex items-center gap-3 bg-slate-800/40 border border-white/5 rounded-xl p-3 hover:border-brand-cyan/40 transition-colors"
                                 >
                                     <span className="w-16 h-10 shrink-0 flex items-center justify-center">

@@ -29,7 +29,7 @@ export default function SellerListingTile({ listing }: { listing: MarketplaceLis
     return (
         <>
             <Link
-                href={`/card/${listing.card_id}`}
+                href={`/card/${listing.card_id}`} prefetch={false}
                 className="group bg-slate-800/40 border border-white/5 rounded-2xl overflow-hidden hover:border-brand-cyan/40 hover:-translate-y-1 hover:shadow-xl hover:shadow-black/40 transition-all"
             >
                 <div className="relative aspect-[3/4] bg-brand-darker overflow-hidden">
