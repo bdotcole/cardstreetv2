@@ -26,7 +26,8 @@
  * Scope, on purpose: Raw_NM of English One Piece only. PriceCharting still
  * writes every graded price, every Japanese price (TCGplayer does not sell
  * Japanese prints), and the Raw_NM of any English card TCGplayer has no market
- * price for.
+ * price for. A Japanese plain card whose PriceCharting price is not believable
+ * is shown at its English twin's price instead; that rule is further down.
  *
  * No imports: read by two cron routes and by scripts/check-tcgplayer-prices.ts.
  */
@@ -177,9 +178,111 @@ export function isOwnedByTcgplayer(sourceLinks: unknown, lastUpdatedMs: number, 
     return nowMs - lastUpdatedMs < TCGPLAYER_OWNERSHIP_MS;
 }
 
+// --- Japanese prints: the English twin as a stand-in --------------------------------
+//
+// Japanese One Piece rows have the same fault and no second source: TCGplayer
+// does not sell Japanese prints. On 2026-11-29, 361 of the 2,450 Japanese rows
+// priced as the plain print stood more than five times above the same card in
+// the same English set ("Zehahahahaha" OP16-116: $115.69 against $0.13; they
+// showed $2,513 in all against about $100).
+//
+// So a Japanese plain card whose PriceCharting price is not believable beside
+// its English twin is shown at the twin's price until PriceCharting's figure
+// comes back inside the band (founder, 2026-11-29). It is an estimate, and it is
+// recorded as one: `source_links: ['english-twin:<card id>']`, chart points
+// `source = 'english_twin'`, PriceCharting's own figure kept in `source_prices`.
+//
+// Why the twin's price and not a share of it: over the 319 believable pairs
+// where both prints cost $1 or more, the Japanese price was a median 0.94 of the
+// English one (a quarter of them under 0.46, a quarter over 1.61, a tenth over
+// 2.5). The band is five times: double what only a tenth of real pairs exceed.
+//
+// What the rule deliberately leaves alone:
+//   - a row PriceCharting prices as a special printing ([SP], [Alternate Art],
+//     [Manga], a promo pack): its English row may be a different printing, so
+//     the two are not comparable;
+//   - a card whose English twin is not priced by TCGplayer right now: an
+//     English price from PriceCharting may be wrong in the same way;
+//   - a card with no English twin (promos, Japan-only decks, a set not yet
+//     released in English).
+
+/** A Japanese price this many times its English twin is not believed... */
+export const TWIN_MAX_RATIO = 5;
+/** ...when the two are also this many dollars apart (so $0.30 against $0.05 passes). */
+export const TWIN_MIN_GAP_USD = 2;
+
+/** Marks a Raw_NM row shown at its English twin's price: `['english-twin:<card id>']`. */
+export const ENGLISH_TWIN_LINK_PREFIX = 'english-twin:';
+
+/**
+ * Japanese sets whose English set id is not just the same id without "-jp".
+ * English OP-14 and OP-15 were catalogued together with their EB-04 reprints.
+ */
+const ENGLISH_SET_OF: Record<string, string> = {
+    'op-op-14-jp': 'op-op14-eb04',
+    'op-op-15-jp': 'op-op15-eb04',
+};
+
+/**
+ * The English row that is the same card in the same set:
+ * 'op-op-18-jp-op18-096' in set 'op-op-18-jp' -> 'op-op-18-op18-096'.
+ * null for anything not shaped that way, which leaves the card to PriceCharting.
+ */
+export function englishTwinId(cardId: string | null | undefined, setId: string | null | undefined): string | null {
+    if (!cardId || !setId || !/-jp$/.test(setId)) return null;
+    if (!cardId.startsWith(`${setId}-`) || cardId.length <= setId.length + 1) return null;
+    const englishSet = ENGLISH_SET_OF[setId] || setId.replace(/-jp$/, '');
+    return `${englishSet}${cardId.slice(setId.length)}`;
+}
+
+/** Whether a PriceCharting product name is the plain print: no bracketed tag. */
+export function isPlainProductName(productName: string | null | undefined): boolean {
+    const name = (productName || '').trim();
+    return name.length > 0 && !/\[[^\]]*\]/.test(name);
+}
+
+/** Whether a Japanese plain card's PriceCharting price is not believable beside its English twin. */
+export function isImplausibleBesideTwin(japaneseUsd: number, twinUsd: number): boolean {
+    if (!(japaneseUsd > 0) || !(twinUsd > 0)) return false;
+    return japaneseUsd > twinUsd * TWIN_MAX_RATIO && japaneseUsd - twinUsd > TWIN_MIN_GAP_USD;
+}
+
+/** The English twin's Raw_NM row, as read from market_values. */
+export interface TwinRow {
+    market_avg: number | string | null;
+    currency: string | null;
+    source_links: unknown;
+    last_updated: string | null;
+}
+
+/**
+ * The price to show a Japanese card at in place of PriceCharting's: its English
+ * twin's, in USD. null means PriceCharting's price stands, which is the answer
+ * whenever anything about the comparison is missing or unsure.
+ */
+export function twinPriceFor(args: {
+    /** PriceCharting's product name for the Japanese card. */
+    productName: string | null | undefined;
+    pricechartingUsd: number;
+    twin: TwinRow | undefined;
+    nowMs: number;
+}): number | null {
+    const { twin } = args;
+    if (!twin || !isPlainProductName(args.productName)) return null;
+    if (twin.currency !== 'USD') return null;
+    const twinUsd = Number(twin.market_avg);
+    if (!(twinUsd > 0)) return null;
+    // Only an English price TCGplayer is standing behind today. One PriceCharting
+    // wrote may be wrong in the same way as the Japanese one beside it.
+    if (!isOwnedByTcgplayer(twin.source_links, utcMs(twin.last_updated), args.nowMs)) return null;
+    if (!isImplausibleBesideTwin(args.pricechartingUsd, twinUsd)) return null;
+    return Math.round(twinUsd * 100) / 100;
+}
+
 /** Which vendor wrote a Raw_NM row, for labelling the value a new price replaces. */
-export function vendorOfLinks(sourceLinks: unknown): 'tcgplayer' | 'justtcg' | 'pricecharting' | 'catalog' {
+export function vendorOfLinks(sourceLinks: unknown): 'tcgplayer' | 'english_twin' | 'justtcg' | 'pricecharting' | 'catalog' {
     const text = linksText(sourceLinks);
+    if (text.includes(ENGLISH_TWIN_LINK_PREFIX)) return 'english_twin';
     if (text.includes(TCGPLAYER_LINK_PREFIX)) return 'tcgplayer';
     if (text.includes('justtcg.com')) return 'justtcg';
     if (text.includes('pricecharting')) return 'pricecharting';

@@ -97,7 +97,8 @@ export interface LandingPriceOptions {
      *
      * English One Piece has been priced from TCGplayer since that day
      * (lib/tcgplayerPrices.ts), which ends the fault for the English list. The
-     * wait stays for the Japanese list: Japanese prints have no second source.
+     * wait stays for the Japanese list: a Japanese print is only checked against
+     * its English twin, and a new Japanese set usually has no English twin yet.
      */
     settleDays?: number;
 }

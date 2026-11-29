@@ -10,13 +10,20 @@
  */
 import {
   TCGPLAYER_OWNERSHIP_MS,
+  TWIN_MAX_RATIO,
+  TWIN_MIN_GAP_USD,
   chunkByLength,
   codeByProduct,
+  englishTwinId,
+  isImplausibleBesideTwin,
   isOwnedByTcgplayer,
+  isPlainProductName,
   isSameCard,
   isTcgplayerRow,
   marketByProduct,
   normalizeCardCode,
+  twinPriceFor,
+  type TwinRow,
   priceChangePoints,
   utcMs,
   vendorOfLinks,
@@ -101,6 +108,55 @@ expect('vendor: justtcg', vendorOfLinks(['https://justtcg.com/cards/x']), 'justt
 expect('vendor: pricecharting', vendorOfLinks(['pricecharting:15186467']), 'pricecharting');
 expect('vendor: none recorded', vendorOfLinks(null), 'catalog');
 expect('vendor: empty list', vendorOfLinks([]), 'catalog');
+
+// --- Japanese cards: the English twin as a stand-in ------------------------------------
+
+expect('twin of a Japanese card', englishTwinId('op-op-18-jp-op18-096', 'op-op-18-jp'), 'op-op-18-op18-096');
+expect('twin of a reprint inside a set', englishTwinId('op-eb-05-jp-st17-004', 'op-eb-05-jp'), 'op-eb-05-st17-004');
+expect('OP-14: the English set id is irregular', englishTwinId('op-op-14-jp-op14-118', 'op-op-14-jp'), 'op-op14-eb04-op14-118');
+expect('OP-15 likewise', englishTwinId('op-op-15-jp-op15-053', 'op-op-15-jp'), 'op-op15-eb04-op15-053');
+expect('an English card has no twin', englishTwinId('op-op-18-op18-096', 'op-op-18'), null);
+expect('an id not shaped like its set: no twin', [
+  englishTwinId('op-promo-jp-op13-118', 'op-op-13-jp'),
+  englishTwinId('op-op-18-jp', 'op-op-18-jp'),
+  englishTwinId(null, 'op-op-18-jp'),
+  englishTwinId('op-op-18-jp-op18-096', null),
+], [null, null, null, null]);
+
+expect('plain product name', isPlainProductName("I'll Make the Call OP18-096"), true);
+expect('tagged printings are not plain', [
+  isPlainProductName('Monkey.D.Luffy [SP] ST31-004'),
+  isPlainProductName('Monkey.D.Luffy [Manga] EB04-061'),
+  isPlainProductName("I'Ll Make The Call [Alternate Art] OP18-096"),
+  isPlainProductName('Cross Guild [Foil] OP09-057'),
+], [false, false, false, false]);
+expect('a missing name is not plain', [isPlainProductName(''), isPlainProductName(null)], [false, false]);
+
+expect('the band is 5x and $2', [TWIN_MAX_RATIO, TWIN_MIN_GAP_USD], [5, 2]);
+expect('$88.75 beside $0.35: not believable', isImplausibleBesideTwin(88.75, 0.35), true);
+expect('$2.47 beside $0.43 (5.7x, $2.04 apart): not believable', isImplausibleBesideTwin(2.47, 0.43), true);
+expect('$0.30 beside $0.05 (6x, 25 cents apart): left alone', isImplausibleBesideTwin(0.3, 0.05), false);
+expect('$12 beside $3 (4x): left alone', isImplausibleBesideTwin(12, 3), false);
+expect('exactly 5x: left alone', isImplausibleBesideTwin(15, 3), false);
+expect('cheaper than its twin: left alone', isImplausibleBesideTwin(0.5, 40), false);
+expect('no twin price: left alone', [isImplausibleBesideTwin(88.75, 0), isImplausibleBesideTwin(88.75, NaN)], [false, false]);
+
+const twin = (over: Partial<TwinRow> = {}): TwinRow => ({
+  market_avg: 0.35, currency: 'USD', source_links: ['tcgplayer:730161'], last_updated: '2026-11-29T21:10:05', ...over,
+});
+const plainJa = { productName: "I'll Make the Call OP18-096", pricechartingUsd: 88.75, nowMs: now };
+expect('flagged plain card takes its twin\'s price', twinPriceFor({ ...plainJa, twin: twin() }), 0.35);
+expect('a believable price stands', twinPriceFor({ ...plainJa, pricechartingUsd: 0.6, twin: twin() }), null);
+expect('no twin row: PriceCharting stands', twinPriceFor({ ...plainJa, twin: undefined }), null);
+expect('a special printing is never compared', twinPriceFor({ ...plainJa, productName: 'Monkey.D.Luffy [SP] ST31-004', pricechartingUsd: 430.99, twin: twin({ market_avg: 3 }) }), null);
+expect('twin priced by PriceCharting: not trusted', twinPriceFor({ ...plainJa, twin: twin({ source_links: ['pricecharting:15186467'] }) }), null);
+expect('twin last priced by TCGplayer four days ago: not trusted', twinPriceFor({ ...plainJa, twin: twin({ last_updated: '2026-11-26T03:00:00' }) }), null);
+expect('twin itself an estimate: not trusted', twinPriceFor({ ...plainJa, twin: twin({ source_links: ['english-twin:x'] }) }), null);
+expect('twin in baht: not compared', twinPriceFor({ ...plainJa, twin: twin({ currency: 'THB', market_avg: 13 }) }), null);
+expect('twin with no price: PriceCharting stands', twinPriceFor({ ...plainJa, twin: twin({ market_avg: null }) }), null);
+expect('twin price stored as text', twinPriceFor({ ...plainJa, twin: twin({ market_avg: '0.35' }) }), 0.35);
+expect('an estimate row is labelled as one', vendorOfLinks(['english-twin:op-op-18-op18-096']), 'english_twin');
+expect('an estimate row is not TCGplayer\'s to keep', isOwnedByTcgplayer(['english-twin:op-op-18-op18-096'], hours(1), now), false);
 
 // --- What a price change writes into chart history ---------------------------------
 //

@@ -18,12 +18,17 @@ import {
 import { PUBLIC_MIN_LISTING_PRICE_THB } from '@/lib/pricingFloors';
 import { EXCHANGE_RATES } from '@/constants';
 import {
+    ENGLISH_TWIN_LINK_PREFIX,
+    TCGPLAYER_GAMES,
     chunkByLength,
+    englishTwinId,
     isOwnedByTcgplayer,
     priceChangePoints,
+    twinPriceFor,
     utcMs,
     vendorOfLinks,
     type PriorPrice,
+    type TwinRow,
 } from '@/lib/tcgplayerPrices';
 
 // PRICECHARTING IS THE ONLY MARKET-DATA VENDOR FROM 2026-10 (JustTCG cancelled at
@@ -57,6 +62,12 @@ import {
 // the measurement are in lib/tcgplayerPrices.ts). This run still writes those
 // cards' graded rows, and skips a Raw_NM row TCGplayer wrote in the last three
 // days. A row TCGplayer stops writing comes back to this run by itself.
+//
+// AND ONE ESTIMATE: a Japanese One Piece plain card whose loose-price is more
+// than five times its English twin's TCGplayer price is written at the twin's
+// price instead (twinPriceFor, same file). Japanese prints have the same fault
+// and no second source. The row says so (`english-twin:` in source_links) and
+// goes back to loose-price by itself once that is inside the band again.
 
 // Daily PriceCharting refresh. Graded + sealed prices move slowly, so this only
 // re-fetches a bounded, stalest-first slice each run (by PriceCharting product id,
@@ -363,6 +374,8 @@ export async function GET(request: NextRequest) {
     let rawRows = 0, snapshotPoints = 0;
     // Mapped cards whose Raw_NM row was left to the TCGplayer cron.
     let rawLeftToTcgplayer = 0;
+    // Japanese cards written at their English twin's price this run.
+    let rawFromEnglishTwin = 0;
     // Filled while parsing the CSV, written to pricecharting_console_coverage.
     const consoleStats = new Map<string, { cards: number; release: string | null }>();
     const consoleOfCard = new Map<string, string>();
@@ -443,8 +456,9 @@ export async function GET(request: NextRequest) {
                 throw new Error(`CSV for ${gradedCategory} is the all-products fallback`);
             }
 
-            // pcId -> graded rows + loose (ungraded) price + sales volume.
-            const priceById = new Map<string, { graded: Array<{ condition: string; usd: number }>; loose: number | null; volume: number | null }>();
+            // pcId -> graded rows + loose (ungraded) price + sales volume + the
+            // product's name, which says whether it is the plain print.
+            const priceById = new Map<string, { graded: Array<{ condition: string; usd: number }>; loose: number | null; volume: number | null; name: string }>();
             // Per-set coverage (pricecharting_console_coverage): singles per console,
             // and which console each single belongs to, so mapped ids can be counted.
             const nameCol = colIndex['product-name'];
@@ -469,6 +483,7 @@ export async function GET(request: NextRequest) {
                     graded: gradedRowsFromCsv(f, colIndex),
                     loose: looseCol == null ? null : csvDollarsToUsd(f[looseCol]),
                     volume: Number.isFinite(vol) ? vol : null,
+                    name: nameCol == null ? '' : (f[nameCol] || ''),
                 });
             }
             gradedCsvRows = priceById.size;
@@ -519,10 +534,14 @@ export async function GET(request: NextRequest) {
                 // market_values uses 'jp' (langByCard).
                 const cardLangByCard = new Map<string, string>();
                 const gameByCard = new Map<string, string>();
+                // Japanese card -> the English row that is the same card in the
+                // same set. Only for a game TCGplayer prices in English.
+                const twinIdByCard = new Map<string, string>();
+                const hasEnglishFeed = TCGPLAYER_GAMES[gradedGame]?.language === 'en';
                 for (const chunk of chunkByLength(pageIds)) {
                     const { data: cards, error: cardErr } = await supabase
                         .from('pokemon_cards')
-                        .select('id, language, game')
+                        .select('id, language, game, set_id')
                         .in('id', chunk);
                     // MUST throw, not shrug. `.in()` builds the id list into the query
                     // STRING, so a failure here is a whole-chunk loss, and swallowing it
@@ -535,7 +554,26 @@ export async function GET(request: NextRequest) {
                         langByCard.set(c.id, c.language === 'ja' ? 'jp' : (c.language || 'en'));
                         cardLangByCard.set(c.id, c.language || 'en');
                         if (c.game) gameByCard.set(c.id, c.game);
+                        if (hasEnglishFeed && c.language === 'ja') {
+                            const twinId = englishTwinId(c.id, c.set_id);
+                            if (twinId) twinIdByCard.set(c.id, twinId);
+                        }
                     }
+                }
+
+                // The English twins' current prices. Throws like the lookups
+                // around it: a silent gap would write PriceCharting's figure
+                // over every estimate on the page and back again tomorrow.
+                const twinRowById = new Map<string, TwinRow>();
+                for (const chunk of chunkByLength([...new Set(twinIdByCard.values())], 6_000, 300)) {
+                    const { data: twins, error: twinErr } = await supabase
+                        .from('market_values')
+                        .select('card_id, market_avg, currency, source_links, last_updated')
+                        .eq('condition', 'Raw_NM')
+                        .eq('language', 'en')
+                        .in('card_id', chunk);
+                    if (twinErr) throw twinErr;
+                    for (const r of twins || []) twinRowById.set(r.card_id, r);
                 }
 
                 // The current Raw_NM rows, to decide per card whether the price moved
@@ -582,10 +620,10 @@ export async function GET(request: NextRequest) {
                 // that day always wins. Pinned prices are skipped: the guard trigger
                 // keeps them, so the vendor price is not what the card shows (the
                 // price-snapshots cron charts those from the card mapper).
-                const recordChange = (cardId: string, condition: string, newUsd: number, old: PriorPrice | undefined, oldSource: string) => {
+                const recordChange = (cardId: string, condition: string, newUsd: number, old: PriorPrice | undefined, oldSource: string, newSource = 'pricecharting') => {
                     snapshotRows.push(...priceChangePoints({
                         cardId, cardLanguage: cardLangByCard.get(cardId) || 'en', condition,
-                        newUsd, newSource: 'pricecharting', old, oldSource,
+                        newUsd, newSource, old, oldSource,
                         capturedOn, yesterday, thbPerUsd: THB_PER_USD,
                     }));
                 };
@@ -624,22 +662,38 @@ export async function GET(request: NextRequest) {
                         rawLeftToTcgplayer++;
                         continue;
                     }
+                    // A Japanese plain card whose loose-price is not believable
+                    // beside its English twin is written at the twin's price, and
+                    // says so. null (the usual answer) keeps loose-price.
+                    const twinId = twinIdByCard.get(m.card_id);
+                    const twinUsd = twinId
+                        ? twinPriceFor({ productName: priced.name, pricechartingUsd: priced.loose, twin: twinRowById.get(twinId), nowMs })
+                        : null;
+                    if (twinUsd != null) rawFromEnglishTwin++;
+                    const rawUsd = twinUsd ?? priced.loose;
                     // Every key spelled out on every row: supabase-js upserts a batch
                     // with the union of its rows' keys and NULLs the missing ones.
                     rawRowsPage.push({
                         card_id: m.card_id, language: lang, game,
                         condition: 'Raw_NM', printing: null,
-                        market_avg: priced.loose, currency: 'USD',
-                        source_links: [`pricecharting:${m.pricecharting_id}`],
-                        source_prices: { market_price: priced.loose, sales_volume: priced.volume, source: 'pricecharting' },
+                        market_avg: rawUsd, currency: 'USD',
+                        source_links: twinUsd != null
+                            ? [`${ENGLISH_TWIN_LINK_PREFIX}${twinId}`]
+                            : [`pricecharting:${m.pricecharting_id}`],
+                        // PriceCharting's own figure stays on the row when it is
+                        // not the one shown, so the estimate can be audited.
+                        source_prices: twinUsd != null
+                            ? { market_price: twinUsd, source: 'english_twin', twin_card_id: twinId, pricecharting_price: priced.loose, sales_volume: priced.volume }
+                            : { market_price: priced.loose, sales_volume: priced.volume, source: 'pricecharting' },
                         last_updated: stamp, last_priced_at: stamp,
                     });
                     // A chart point only when the price moved (or there was none), the
                     // same change-point rule the JustTCG history merge used, so a series
                     // that started under JustTCG carries on seamlessly. /api/price-history
                     // forward-fills the days in between. The old value keeps the label of
-                    // the vendor that wrote it.
-                    recordChange(m.card_id, 'Market', priced.loose, existing, vendorOfLinks(existing?.source_links));
+                    // the vendor that wrote it. An estimate is its own series
+                    // ('english_twin'), which keeps the swap out of market movers.
+                    recordChange(m.card_id, 'Market', rawUsd, existing, vendorOfLinks(existing?.source_links), twinUsd != null ? 'english_twin' : 'pricecharting');
                 }
 
                 for (let i = 0; i < rows.length; i += UPSERT_BATCH) {
@@ -847,6 +901,11 @@ export async function GET(request: NextRequest) {
         // Raw_NM rows not written because TCGplayer priced them in the last three
         // days (English One Piece). Falling to 0 means that cron has stopped.
         rawLeftToTcgplayer,
+        // Japanese One Piece cards shown at their English twin's price because
+        // loose-price was over five times it. About 360 when this shipped; a
+        // jump means PriceCharting's Japanese prices got worse, 0 means the
+        // TCGplayer cron has stopped (no English price to compare with).
+        rawFromEnglishTwin,
         // PriceCharting sets written to pricecharting_console_coverage (0 when an
         // earlier run today already did this game).
         coverageConsoles,
