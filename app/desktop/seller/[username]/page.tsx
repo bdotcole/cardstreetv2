@@ -82,7 +82,7 @@ export default async function DesktopSellerPage({ params }: { params: Promise<{ 
                 }}
             />
             <nav className="text-sm text-slate-500">
-                <Link href="/" className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Marketplace' : 'มาร์เก็ตเพลส'}</Link>
+                <Link href="/" prefetch={false} className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Marketplace' : 'มาร์เก็ตเพลส'}</Link>
                 <span className="mx-2">›</span>
                 <span className="text-slate-300">{name}</span>
             </nav>

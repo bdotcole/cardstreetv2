@@ -36,7 +36,7 @@ export default function LandingCtaRow({
 
     return (
         <section className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Link href={browseHref} className={cardClass}>
+            <Link href={browseHref} prefetch={false} className={cardClass}>
                 <i className="fa-solid fa-store text-brand-cyan"></i>
                 <span className="block mt-3 text-sm font-black text-white">
                     {browseLabel
@@ -50,7 +50,7 @@ export default function LandingCtaRow({
                 </span>
             </Link>
 
-            <Link href={`${prefix}/sell-cards`} className={cardClass}>
+            <Link href={`${prefix}/sell-cards`} prefetch={false} className={cardClass}>
                 <i className="fa-solid fa-tag text-brand-cyan"></i>
                 <span className="block mt-3 text-sm font-black text-white">
                     {isThai ? 'ขายการ์ดของคุณ' : 'Sell your cards'}

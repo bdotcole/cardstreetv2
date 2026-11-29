@@ -337,7 +337,7 @@ export default function DesktopCardDetail({
                 </div>
                 <h1 className="text-white font-bold uppercase tracking-widest text-sm mb-1">{t('desktop.card.notFoundTitle')}</h1>
                 <p className="text-slate-500 text-sm mb-6">{t('desktop.card.notFoundDesc')}</p>
-                <Link href={pathPrefix || '/'} className="text-brand-cyan text-sm font-bold hover:text-white transition-colors">
+                <Link href={pathPrefix || '/'} prefetch={false} className="text-brand-cyan text-sm font-bold hover:text-white transition-colors">
                     {t('desktop.card.backToMarketplace')}
                 </Link>
             </div>
@@ -363,11 +363,11 @@ export default function DesktopCardDetail({
     return (
         <div>
             <nav className="text-sm text-slate-500">
-                <Link href={pathPrefix || '/'} className="hover:text-slate-300 transition-colors">{t('desktop.navMarketplace')}</Link>
+                <Link href={pathPrefix || '/'} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.navMarketplace')}</Link>
                 <span className="mx-2">›</span>
                 {setId && card.set && (
                     <>
-                        <Link href={`${pathPrefix}/sets/${setId}`} className="hover:text-slate-300 transition-colors">{card.set}</Link>
+                        <Link href={`${pathPrefix}/sets/${setId}`} prefetch={false} className="hover:text-slate-300 transition-colors">{card.set}</Link>
                         <span className="mx-2">›</span>
                     </>
                 )}
@@ -782,7 +782,7 @@ export default function DesktopCardDetail({
                         </h2>
                         {setId && card.set && (
                             <Link
-                                href={`${pathPrefix}/sets/${setId}`}
+                                href={`${pathPrefix}/sets/${setId}`} prefetch={false}
                                 className="text-sm font-bold text-brand-cyan hover:text-white transition-colors shrink-0"
                             >
                                 {t('desktop.card.viewWholeSet')}

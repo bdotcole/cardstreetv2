@@ -122,15 +122,15 @@ export default async function DesktopSetPage({ params }: { params: Promise<{ set
             />
 
             <nav className="text-sm text-slate-500">
-                <Link href={prefix || '/'} className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Marketplace' : 'มาร์เก็ตเพลส'}</Link>
+                <Link href={prefix || '/'} prefetch={false} className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Marketplace' : 'มาร์เก็ตเพลส'}</Link>
                 <span className="mx-2">›</span>
-                <Link href={`${prefix}/sets`} className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Sets' : 'ชุดการ์ด'}</Link>
+                <Link href={`${prefix}/sets`} prefetch={false} className="hover:text-slate-300 transition-colors">{lang === 'EN' ? 'Sets' : 'ชุดการ์ด'}</Link>
                 <span className="mx-2">›</span>
-                <Link href={`${prefix}/sets?game=${set.game}`} className="hover:text-slate-300 transition-colors">{game}</Link>
+                <Link href={`${prefix}/sets?game=${set.game}`} prefetch={false} className="hover:text-slate-300 transition-colors">{game}</Link>
                 <span className="mx-2">›</span>
                 {languageLabel && (
                     <>
-                        <Link href={`${prefix}/sets?game=${set.game}&lang=${set.language}`} className="hover:text-slate-300 transition-colors">{languageLabel}</Link>
+                        <Link href={`${prefix}/sets?game=${set.game}&lang=${set.language}`} prefetch={false} className="hover:text-slate-300 transition-colors">{languageLabel}</Link>
                         <span className="mx-2">›</span>
                     </>
                 )}

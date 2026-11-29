@@ -6,6 +6,13 @@ import { PLAY_STORE_URL, IOS_APP_STORE_URL } from '@/lib/appLinks';
 
 // Game landing pages (see middleware GAME_LANDING_PATHS). Sitewide footer links
 // are the primary internal-link path search engines use to discover them.
+//
+// Every <Link> in this footer carries prefetch={false}. The footer is on every
+// page, and each of its 17 links started a server run the moment it scrolled
+// into view: no route here is static and none has a loading.tsx, so that run
+// answers with about 200 bytes of route tree and nothing a click can reuse
+// (measured 2026-11-28). The rendered <a href> is unchanged, so crawlers follow
+// these exactly as before.
 const GAME_LINKS: { href: string; en: string; th: string }[] = [
     { href: '/pokemon', en: 'Pokémon TCG', th: 'การ์ดโปเกมอน' },
     { href: '/one-piece', en: 'One Piece', th: 'การ์ดวันพีช' },
@@ -27,11 +34,11 @@ export default function DesktopFooter({ pathPrefix = '' }: {
             <div className="max-w-screen-2xl mx-auto px-4 md:px-8 py-8 flex flex-col gap-6 text-xs text-slate-500">
                 <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2" aria-label={language === 'TH' ? 'เกมการ์ด' : 'Card games'}>
                     {GAME_LINKS.map(({ href, en, th }) => (
-                        <Link key={href} href={`${pathPrefix}${href}`} className="hover:text-slate-300 transition-colors">
+                        <Link key={href} href={`${pathPrefix}${href}`} prefetch={false} className="hover:text-slate-300 transition-colors">
                             {language === 'TH' ? th : en}
                         </Link>
                     ))}
-                    <Link href={`${pathPrefix}/sets`} className="hover:text-slate-300 transition-colors">{t('desktop.navSets')}</Link>
+                    <Link href={`${pathPrefix}/sets`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.navSets')}</Link>
                 </nav>
                 {/* Commercial + seller-acquisition links, sitewide.
                     Measured 2026-09-01: /sell-cards had THREE inbound internal links and none
@@ -41,11 +48,11 @@ export default function DesktopFooter({ pathPrefix = '' }: {
                     click is worth more than a buyer-intent one, and these belong on every page
                     rather than on three. */}
                 <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2" aria-label={language === 'TH' ? 'ซื้อขายการ์ด' : 'Buy and sell'}>
-                    <Link href={`${pathPrefix}/prices`} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'เช็คราคาการ์ด' : 'Check card prices'}</Link>
-                    <Link href={`${pathPrefix}/graded`} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ราคาการ์ดเกรด' : 'Graded card prices'}</Link>
-                    <Link href={`${pathPrefix}/shops`} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ร้านขายการ์ด' : 'Card shops'}</Link>
-                    <Link href={`${pathPrefix}/sell-cards`} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ขายการ์ดของคุณ' : 'Sell your cards'}</Link>
-                    <Link href={`${pathPrefix}/guides`} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'คู่มือและบทความ' : 'Guides'}</Link>
+                    <Link href={`${pathPrefix}/prices`} prefetch={false} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'เช็คราคาการ์ด' : 'Check card prices'}</Link>
+                    <Link href={`${pathPrefix}/graded`} prefetch={false} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ราคาการ์ดเกรด' : 'Graded card prices'}</Link>
+                    <Link href={`${pathPrefix}/shops`} prefetch={false} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ร้านขายการ์ด' : 'Card shops'}</Link>
+                    <Link href={`${pathPrefix}/sell-cards`} prefetch={false} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'ขายการ์ดของคุณ' : 'Sell your cards'}</Link>
+                    <Link href={`${pathPrefix}/guides`} prefetch={false} className="hover:text-slate-300 transition-colors">{language === 'TH' ? 'คู่มือและบทความ' : 'Guides'}</Link>
                 </nav>
                 {/* App-store links. Sitewide because the public content pages
                     (card / set / seller / game landings) are where search drops
@@ -69,11 +76,11 @@ export default function DesktopFooter({ pathPrefix = '' }: {
                 <div className="flex flex-col md:flex-row items-center justify-between gap-4">
                     <p>© {new Date().getFullYear()} Cardstreet TCG</p>
                     <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
-                        <Link href={`${pathPrefix}/faq`} className="hover:text-slate-300 transition-colors">{t('desktop.footerFaq')}</Link>
-                        <Link href={`${pathPrefix}/help`} className="hover:text-slate-300 transition-colors">{t('desktop.footerHelp')}</Link>
-                        <Link href={`${pathPrefix}/contact`} className="hover:text-slate-300 transition-colors">{t('desktop.footerContact')}</Link>
-                        <Link href={`${pathPrefix}/terms`} className="hover:text-slate-300 transition-colors">{t('desktop.footerTerms')}</Link>
-                        <Link href={`${pathPrefix}/privacy`} className="hover:text-slate-300 transition-colors">{t('desktop.footerPrivacy')}</Link>
+                        <Link href={`${pathPrefix}/faq`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.footerFaq')}</Link>
+                        <Link href={`${pathPrefix}/help`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.footerHelp')}</Link>
+                        <Link href={`${pathPrefix}/contact`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.footerContact')}</Link>
+                        <Link href={`${pathPrefix}/terms`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.footerTerms')}</Link>
+                        <Link href={`${pathPrefix}/privacy`} prefetch={false} className="hover:text-slate-300 transition-colors">{t('desktop.footerPrivacy')}</Link>
                         {/* Plain anchor on purpose: the ?view= switch needs a full request so
                             middleware can set the cs_view cookie and re-route. nofollow because
                             that re-route is a redirect on every page of the site -- crawlers

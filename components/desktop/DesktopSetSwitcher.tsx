@@ -147,7 +147,7 @@ export default function DesktopSetSwitcher({ set, newer, older, pathPrefix = '' 
     return (
         <div ref={rootRef} className="relative flex items-center gap-2">
             {older ? (
-                <Link href={`${pathPrefix}/sets/${older.id}`} className={stepClass} title={`${t('desktop.browse.olderSet')}: ${older.name}`} aria-label={`${t('desktop.browse.olderSet')}: ${older.name}`}>
+                <Link href={`${pathPrefix}/sets/${older.id}`} prefetch={false} className={stepClass} title={`${t('desktop.browse.olderSet')}: ${older.name}`} aria-label={`${t('desktop.browse.olderSet')}: ${older.name}`}>
                     <i className="fa-solid fa-chevron-left text-xs" aria-hidden="true"></i>
                 </Link>
             ) : (
@@ -173,7 +173,7 @@ export default function DesktopSetSwitcher({ set, newer, older, pathPrefix = '' 
             </button>
 
             {newer ? (
-                <Link href={`${pathPrefix}/sets/${newer.id}`} className={stepClass} title={`${t('desktop.browse.newerSet')}: ${newer.name}`} aria-label={`${t('desktop.browse.newerSet')}: ${newer.name}`}>
+                <Link href={`${pathPrefix}/sets/${newer.id}`} prefetch={false} className={stepClass} title={`${t('desktop.browse.newerSet')}: ${newer.name}`} aria-label={`${t('desktop.browse.newerSet')}: ${newer.name}`}>
                     <i className="fa-solid fa-chevron-right text-xs" aria-hidden="true"></i>
                 </Link>
             ) : (
@@ -250,7 +250,7 @@ export default function DesktopSetSwitcher({ set, newer, older, pathPrefix = '' 
                     </div>
 
                     <Link
-                        href={`${pathPrefix}/sets?game=${set.game}${getGame(set.game).languages.length > 1 ? `&lang=${set.language}` : ''}`}
+                        href={`${pathPrefix}/sets?game=${set.game}${getGame(set.game).languages.length > 1 ? `&lang=${set.language}` : ''}`} prefetch={false}
                         className="flex items-center justify-between border-t border-white/10 px-5 py-3 text-xs font-bold text-brand-cyan transition-colors hover:bg-white/5"
                     >
                         {t('desktop.browse.allSets')}

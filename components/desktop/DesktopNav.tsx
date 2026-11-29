@@ -266,7 +266,13 @@ export default function DesktopNav({ pathPrefix = '' }: {
         // status bar; the root layout sets --sat for it). 0 on the web.
         <header className="sticky top-0 z-50 border-b border-white/5 bg-brand-darker/90 backdrop-blur" style={{ paddingTop: 'var(--sat)' }}>
             <div className="max-w-screen-2xl mx-auto px-4 md:px-8 h-16 flex items-center gap-3 md:gap-8">
-                <Link href={pathPrefix || '/'} className="flex items-center gap-3 shrink-0">
+                {/* prefetch={false} on every link in this header, as in the footer.
+                    Both sit on every page, no route here is static and none has
+                    a loading.tsx, so a prefetch is a server run that answers
+                    with about 200 bytes of route tree and nothing a click can
+                    reuse. Measured 2026-11-28: 22 such runs per card page, and
+                    one per link each time an account menu opened. */}
+                <Link href={pathPrefix || '/'} prefetch={false} className="flex items-center gap-3 shrink-0">
                     <Image src="/logo.png" alt="Cardstreet" width={40} height={40} priority className="object-contain" />
                     <span className="hidden sm:block text-lg font-black text-white tracking-tight">Cardstreet</span>
                 </Link>
@@ -428,7 +434,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         return (
                             <Link
                                 key={href}
-                                href={`${pathPrefix}${href}`}
+                                href={`${pathPrefix}${href}`} prefetch={false}
                                 className={`transition-colors ${active ? 'text-brand-cyan' : 'text-white hover:text-brand-cyan'}`}
                             >
                                 {label}
@@ -504,7 +510,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                 <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)}></div>
                                 <div className="absolute right-0 top-full mt-2 w-56 bg-brand-dark border border-white/10 rounded-xl shadow-2xl shadow-black/50 overflow-hidden z-50">
                                     <Link
-                                        href={ownProfileHref}
+                                        href={ownProfileHref} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -526,7 +532,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                         </button>
                                     )}
                                     <Link
-                                        href={`${pathPrefix}/collection`}
+                                        href={`${pathPrefix}/collection`} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -534,7 +540,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                         {t('desktop.navCollection')}
                                     </Link>
                                     <Link
-                                        href={`${pathPrefix}/collection?tab=watching`}
+                                        href={`${pathPrefix}/collection?tab=watching`} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -543,7 +549,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                     </Link>
                                     {/* Stripe payout account (the mobile Seller Dashboard's card). */}
                                     <Link
-                                        href={`${pathPrefix}/settings?tab=payouts`}
+                                        href={`${pathPrefix}/settings?tab=payouts`} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -553,7 +559,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                     {/* Certified breakers only — the feed itself carries no broadcaster entry points. */}
                                     {hasBeta('live_broadcast') && (
                                         <Link
-                                            href={`${pathPrefix}/live/studio`}
+                                            href={`${pathPrefix}/live/studio`} prefetch={false}
                                             onClick={() => setMenuOpen(false)}
                                             className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                         >
@@ -562,7 +568,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                         </Link>
                                     )}
                                     <Link
-                                        href={`${pathPrefix}/settings?tab=profile`}
+                                        href={`${pathPrefix}/settings?tab=profile`} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -570,7 +576,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                                         {t('desktop.editProfile')}
                                     </Link>
                                     <Link
-                                        href={`${pathPrefix}/settings?tab=preferences`}
+                                        href={`${pathPrefix}/settings?tab=preferences`} prefetch={false}
                                         onClick={() => setMenuOpen(false)}
                                         className="block px-4 py-3 text-sm text-slate-300 hover:bg-white/5 transition-colors"
                                     >
@@ -635,7 +641,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                             return (
                                 <Link
                                     key={href}
-                                    href={`${pathPrefix}${href}`}
+                                    href={`${pathPrefix}${href}`} prefetch={false}
                                     onClick={() => setMobileNavOpen(false)}
                                     className={`py-2.5 transition-colors ${active ? 'text-brand-cyan' : 'text-white hover:text-brand-cyan'}`}
                                 >
@@ -645,7 +651,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         })}
                         {user && (
                             <Link
-                                href={ownProfileHref}
+                                href={ownProfileHref} prefetch={false}
                                 onClick={() => setMobileNavOpen(false)}
                                 className="py-2.5 text-white hover:text-brand-cyan transition-colors"
                             >
@@ -667,7 +673,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         )}
                         {user && (
                             <Link
-                                href={`${pathPrefix}/collection`}
+                                href={`${pathPrefix}/collection`} prefetch={false}
                                 onClick={() => setMobileNavOpen(false)}
                                 className="py-2.5 text-white hover:text-brand-cyan transition-colors"
                             >
@@ -676,7 +682,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         )}
                         {user && (
                             <Link
-                                href={`${pathPrefix}/collection?tab=watching`}
+                                href={`${pathPrefix}/collection?tab=watching`} prefetch={false}
                                 onClick={() => setMobileNavOpen(false)}
                                 className="py-2.5 text-white hover:text-brand-cyan transition-colors"
                             >
@@ -685,7 +691,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         )}
                         {user && (
                             <Link
-                                href={`${pathPrefix}/settings?tab=payouts`}
+                                href={`${pathPrefix}/settings?tab=payouts`} prefetch={false}
                                 onClick={() => setMobileNavOpen(false)}
                                 className="py-2.5 text-white hover:text-brand-cyan transition-colors"
                             >
@@ -694,7 +700,7 @@ export default function DesktopNav({ pathPrefix = '' }: {
                         )}
                         {user && hasBeta('live_broadcast') && (
                             <Link
-                                href={`${pathPrefix}/live/studio`}
+                                href={`${pathPrefix}/live/studio`} prefetch={false}
                                 onClick={() => setMobileNavOpen(false)}
                                 className="py-2.5 text-white hover:text-brand-cyan transition-colors"
                             >
