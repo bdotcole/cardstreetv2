@@ -36,14 +36,26 @@ export default function LandingPriceTable({
     lang,
     prefix = '',
     title,
+    settleDays = 0,
 }: {
     blocks: LandingPriceBlock[];
     lang: 'EN' | 'TH';
     prefix?: string;
     title: string;
+    /** Days a set waits before it is listed (LandingPriceOptions.settleDays); the intro line says so. */
+    settleDays?: number;
 }) {
     if (blocks.length === 0) return null;
     const isThai = lang === 'TH';
+    // With a wait the list is not "the newest set", and a collector who knows a
+    // newer one is out would read that as a mistake.
+    const whichSet = settleDays > 0
+        ? (isThai
+            ? `การ์ดราคาสูงสุดจากชุดล่าสุดของแต่ละภาษาที่วางขายมาแล้วอย่างน้อย ${settleDays} วัน เพราะราคาของชุดที่เพิ่งออกยังไม่นิ่ง`
+            : `The highest-priced cards from the latest set in each language that has been on sale for at least ${settleDays} days; a brand-new set's prices have not settled yet.`)
+        : (isThai
+            ? 'การ์ดราคาสูงสุดจากชุดล่าสุดของแต่ละภาษา'
+            : 'The highest-priced cards from the newest set in each language.');
 
     let newest: string | null = null;
     for (const b of blocks) if (b.updatedAt && (!newest || b.updatedAt > newest)) newest = b.updatedAt;
@@ -60,9 +72,10 @@ export default function LandingPriceTable({
                 )}
             </div>
             <p className="mt-1 mb-4 max-w-3xl text-sm text-slate-400 leading-relaxed">
+                {whichSet}{' '}
                 {isThai
-                    ? 'การ์ดราคาสูงสุดจากชุดล่าสุดของแต่ละภาษา ราคาตลาดเป็นเงินบาท แตะที่การ์ดเพื่อดูกราฟราคาและรายการที่ประกาศขาย'
-                    : 'The highest-priced cards from the newest set in each language. Market prices in Thai baht; open a card for its price history and live listings.'}
+                    ? 'ราคาตลาดเป็นเงินบาท แตะที่การ์ดเพื่อดูกราฟราคาและรายการที่ประกาศขาย'
+                    : 'Market prices in Thai baht; open a card for its price history and live listings.'}
             </p>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">

@@ -32,6 +32,7 @@ export default function LandingPriceSearch({
     prefix = '',
     gameId,
     heading,
+    hint,
     placeholder,
     examples = [],
 }: {
@@ -39,6 +40,8 @@ export default function LandingPriceSearch({
     prefix?: string;
     gameId: string;
     heading: string;
+    /** The line under the heading; the default names the three Pokémon catalog languages. */
+    hint?: string;
     placeholder: string;
     /** Card names offered as one-tap searches. */
     examples?: string[];
@@ -93,9 +96,10 @@ export default function LandingPriceSearch({
         <section className="mt-6 max-w-3xl" aria-labelledby={headingId}>
             <h2 id={headingId} className="text-xl font-black text-white">{heading}</h2>
             <p className="mt-1 text-sm text-slate-400 leading-relaxed">
-                {isThai
-                    ? 'พิมพ์ชื่อการ์ดเป็นภาษาไทย อังกฤษ หรือญี่ปุ่น แล้วดูราคาตลาดเป็นเงินบาทได้ทันที'
-                    : 'Type a card name in Thai, English or Japanese to see its market price in Thai baht.'}
+                {hint
+                    || (isThai
+                        ? 'พิมพ์ชื่อการ์ดเป็นภาษาไทย อังกฤษ หรือญี่ปุ่น แล้วดูราคาตลาดเป็นเงินบาทได้ทันที'
+                        : 'Type a card name in Thai, English or Japanese to see its market price in Thai baht.')}
             </p>
 
             {/* Enter has nowhere better to go than the list already on screen,
@@ -150,7 +154,11 @@ export default function LandingPriceSearch({
                 {results.length > 0 && (
                     <ul className={`mt-4 divide-y divide-white/5 overflow-hidden rounded-2xl border border-white/10 bg-slate-800/40 ${searching ? 'opacity-60' : ''}`}>
                         {results.map((card) => {
-                            const thumb = getThumbnailUrl(card.images?.small || card.imageUrl);
+                            // The mapper fills a missing image with a Pokémon card
+                            // back, the wrong picture for a One Piece card; an
+                            // empty frame is what the price list shows too.
+                            const art = card.images?.small || card.imageUrl || '';
+                            const thumb = /\/placeholder\.png$/.test(art) ? '' : getThumbnailUrl(art);
                             // thaiName holds the ENGLISH name of a Thai or Japanese
                             // print (historical naming); it is what makes a
                             // コイキング row readable to someone who typed "magikarp".

@@ -136,7 +136,9 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
     // cached across requests and never throws (lib/gameLandingPrices.ts).
     const [allSets, priceBlocks] = await Promise.all([
         getAllSets(),
-        landing.priceCheck ? getLandingPrices(landing.gameId) : Promise.resolve([]),
+        landing.priceCheck
+            ? getLandingPrices(landing.gameId, { settleDays: landing.priceCheck.settleDays })
+            : Promise.resolve([]),
     ]);
     // Thai takes no space before ล่าสุด after Thai script ("การ์ดโปเกมอน"), but
     // needs one after a Latin game name ("การ์ด Disney Lorcana").
@@ -182,6 +184,7 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
                         prefix={prefix}
                         gameId={landing.gameId}
                         heading={isThai ? `เช็คราคา${thaiNoun}` : `Check ${game.shortName} card prices`}
+                        hint={landing.priceCheck.searchHint?.[l]}
                         placeholder={isThai ? 'พิมพ์ชื่อการ์ดที่ต้องการเช็คราคา' : 'Type the name of a card'}
                         examples={landing.priceCheck.examples[l]}
                     />
@@ -191,6 +194,7 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
                         lang={lang}
                         prefix={prefix}
                         title={isThai ? `ราคา${thaiNoun}${thaiNounGap}ล่าสุด` : `Latest ${game.shortName} card prices`}
+                        settleDays={landing.priceCheck.settleDays}
                     />
                 </>
             )}

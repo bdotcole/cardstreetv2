@@ -27,13 +27,26 @@ export interface GameLandingContent {
      *
      * Per game on purpose. The list puts a set's dearest cards at the top of a
      * page that ranks, so a wrong price there is the first thing a visitor
-     * reads. On 2026-11-29 the One Piece list would have opened with a Japanese
-     * OP-17 card at 338,186 baht. Read a game's top rows before switching it on.
+     * reads. Read a game's top rows against a second source before switching it
+     * on. One Piece was read on 2026-11-29: the 338,186 baht card that opens its
+     * Japanese list is real (the OP-17 manga Luffy, about $10,000 on TCGplayer
+     * for the English print too), but the newest English set had two wrong
+     * prices in its top eight, which is what `settleDays` is for.
      *
      * `examples` are card names offered as one-tap searches; use names the
      * catalog search resolves in that language.
+     *
+     * `searchHint` replaces the line under the search heading. The default
+     * promises Thai, English and Japanese names, which only Pokémon has.
+     *
+     * `settleDays` keeps a set out of the price list until it has been on sale
+     * that long (lib/gameLandingPrices.ts says why and what was measured).
      */
-    priceCheck?: { examples: { th: string[]; en: string[] } };
+    priceCheck?: {
+        examples: { th: string[]; en: string[] };
+        searchHint?: { th: string; en: string };
+        settleDays?: number;
+    };
     intro: { th: string[]; en: string[] };
     faqs: GameLandingFaq[];
 }
@@ -165,6 +178,20 @@ export const GAME_LANDINGS: GameLandingContent[] = [
         h1: {
             th: 'การ์ดวันพีช (One Piece Card Game)',
             en: 'One Piece Card Game in Thailand',
+        },
+        priceCheck: {
+            examples: {
+                // English on the Thai page too: the catalog holds no Thai One
+                // Piece names, so ลูฟี่ finds nothing. "Roronoa Zoro", not "Zoro",
+                // which opens on unpriced promo cards.
+                th: ['Luffy', 'Roronoa Zoro', 'Nami', 'Shanks'],
+                en: ['Luffy', 'Roronoa Zoro', 'Nami', 'Shanks'],
+            },
+            searchHint: {
+                th: 'พิมพ์ชื่อตัวละครเป็นภาษาอังกฤษหรือญี่ปุ่น หรือรหัสการ์ด เช่น OP01-001 แล้วดูราคาตลาดเป็นเงินบาทได้ทันที',
+                en: 'Type a character name in English or Japanese, or a card code such as OP01-001, to see its market price in Thai baht.',
+            },
+            settleDays: 45,
         },
         intro: {
             th: [

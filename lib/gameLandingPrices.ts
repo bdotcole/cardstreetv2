@@ -54,6 +54,8 @@ const MIN_PRICED = 60;
 /** Sets tried per language, newest first, before the language is left out. */
 const CANDIDATES_PER_LANGUAGE = 4;
 
+const DAY_MS = 86_400_000;
+
 /** Thai first: this is a Thai marketplace and Thai prints are what its users collect. */
 const LANGUAGE_ORDER = ['th', 'ja', 'en'];
 
@@ -77,10 +79,27 @@ interface SetCandidate {
     language: string;
     printed_total: number | null;
     total: number | null;
+    release_date: string | null;
+}
+
+export interface LandingPriceOptions {
+    /**
+     * Leave a set out until it has been on sale this many days (0 = no wait).
+     *
+     * For games whose alternate arts share a card code with the plain print
+     * (One Piece: OP18-096 is both a 13 baht card and a 7,300 baht alternate
+     * art). PriceCharting files a new set's alternate-art sales under the plain
+     * card until it separates the two, and the plain card is the row we price.
+     * Measured against TCGplayer on 2026-11-29: English OP-18, 9 days on sale,
+     * had 24 of 125 prices more than double the real one, two of them in its
+     * top eight ("I'll Make the Call" at $119 for a $0.35 card). EB-05 at 30
+     * days had 6 of 70 off, none in its top eight; OP-17 at 93 days had none.
+     */
+    settleDays?: number;
 }
 
 const loadLandingPrices = unstable_cache(
-    async (gameId: string): Promise<LandingPriceBlock[]> => {
+    async (gameId: string, settleDays: number): Promise<LandingPriceBlock[]> => {
         // Cookie-less: a cross-request cache cannot read cookies, and the catalog
         // reads the same for every visitor. Same client as the card page's
         // sibling window (lib/desktopCardData.ts).
@@ -92,7 +111,7 @@ const loadLandingPrices = unstable_cache(
 
         const { data: setRows, error: setError } = await supabase
             .from('pokemon_sets')
-            .select('id, language, printed_total, total')
+            .select('id, language, printed_total, total, release_date')
             .eq('game', gameId)
             .order('release_date', { ascending: false, nullsFirst: false })
             .order('id', { ascending: true })
@@ -102,11 +121,15 @@ const loadLandingPrices = unstable_cache(
 
         const sets = (setRows || []) as SetCandidate[];
         const languages = LANGUAGE_ORDER.filter((lang) => sets.some((s) => s.language === lang));
+        // Newest release date a set may carry and still count as settled. A set
+        // with no date cannot be shown to be old enough, so it waits too.
+        const settledBy = settleDays > 0 ? new Date(Date.now() - settleDays * DAY_MS).toISOString().slice(0, 10) : null;
 
         const blocks = await Promise.all(
             languages.map(async (language): Promise<LandingPriceBlock | null> => {
                 const candidates = sets
                     .filter((s) => s.language === language)
+                    .filter((s) => !settledBy || (!!s.release_date && s.release_date.slice(0, 10) <= settledBy))
                     // A set that declares fewer cards than the floor cannot pass
                     // it; skip it without a query. An undeclared size is tried.
                     .filter((s) => {
@@ -184,9 +207,10 @@ const loadLandingPrices = unstable_cache(
  * Price blocks for a game landing, Thai first. Never throws: the list is an
  * addition to the page, and the page must render without it.
  */
-export async function getLandingPrices(gameId: string): Promise<LandingPriceBlock[]> {
+export async function getLandingPrices(gameId: string, options: LandingPriceOptions = {}): Promise<LandingPriceBlock[]> {
     try {
-        return await loadLandingPrices(gameId);
+        // Passed as a plain number so it is part of the cache key.
+        return await loadLandingPrices(gameId, Math.max(0, Math.floor(options.settleDays || 0)));
     } catch (err) {
         console.error('[GameLanding] price list failed:', err);
         return [];
