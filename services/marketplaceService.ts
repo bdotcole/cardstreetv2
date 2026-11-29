@@ -18,6 +18,7 @@ import {
 import { attachSellers } from '@/lib/publicProfiles';
 import { attachWatchCounts } from '@/lib/listingWatches';
 import { MAX_LISTING_UNITS } from '@/lib/listingSiblings';
+import type { ShopAddOnQuery } from '@/lib/shopAddOns';
 import { trackEngagement } from '@/lib/engagementEvents';
 import {
     ListingPhotosRequiredError,
@@ -739,6 +740,35 @@ export const marketplaceService = {
             return withSellers;
         } catch (error) {
             console.error('Error fetching seller listings:', error);
+            return [];
+        }
+    },
+
+    /**
+     * One shop's active listings in a price band, by price. For the cart's
+     * "add from this shop" strip (lib/shopAddOns.ts), which shows a thumbnail,
+     * a name and a price, so this is lean on purpose: no seller join and no
+     * watch counts, which getSellerListings pays for on every row.
+     */
+    async getShopAddOnRows(query: ShopAddOnQuery): Promise<MarketplaceListing[]> {
+        const supabase = createClient();
+        try {
+            let request = supabase
+                .from('listings')
+                .select('id, seller_id, card_id, card_data, price, condition, is_graded, grading_company, grade, status, created_at, updated_at')
+                .eq('seller_id', query.sellerId)
+                .eq('status', 'active');
+            if (query.minPrice != null) request = request.gte('price', query.minPrice);
+            if (query.belowPrice != null) request = request.lt('price', query.belowPrice);
+            const { data, error } = await request
+                .order('price', { ascending: query.ascending })
+                .limit(query.limit);
+            if (error) throw error;
+            return ((data || []) as unknown as MarketplaceListing[]).map(normalizeListing);
+        } catch (error) {
+            // Fail soft: the strip stays empty and the cart keeps its
+            // "Browse this shop" link.
+            console.error('Error fetching shop add-ons:', error);
             return [];
         }
     },

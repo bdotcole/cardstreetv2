@@ -961,7 +961,8 @@
             "toastPaymentReceived": "Payment received — track your order under Orders",
             "toastPaymentFailed": "Payment failed",
             "replaceSellerConfirm": "Your cart has cards from {seller}. Checkout is one seller at a time — replace the cart with this card?",
-            "browseShop": "Browse this shop"
+            "browseShop": "Browse this shop",
+            "addFromShop": "Add from this shop to reach {min}"
         },
         "searchListingsFor": "See marketplace listings for",
         "viewProfile": "View my profile"

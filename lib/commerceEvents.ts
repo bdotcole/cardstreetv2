@@ -109,6 +109,24 @@ export function trackAddToCart(items: CommerceItemLike[], currency: string, exch
     });
 }
 
+/**
+ * The cart's "add from this shop" strip (lib/shopAddOns.ts), shown while a
+ * cart is under its shop's minimum. GA4's own list events under one list id,
+ * so whether the strip works reads straight off the reports: select_item over
+ * view_item_list for `shop_minimum_addons`. The add itself still fires
+ * add_to_cart from the cart, like any other add. Prices are THB.
+ */
+const SHOP_ADD_ON_LIST = { item_list_id: 'shop_minimum_addons', item_list_name: 'Cart: add from this shop' };
+
+export function trackShopAddOnsShown(items: CommerceItemLike[]): void {
+    if (items.length === 0) return;
+    send('view_item_list', { ...SHOP_ADD_ON_LIST, items: toGaItems(items, 1) });
+}
+
+export function trackShopAddOnPicked(item: CommerceItemLike): void {
+    send('select_item', { ...SHOP_ADD_ON_LIST, items: toGaItems([item], 1) });
+}
+
 export function trackBeginCheckout(items: CommerceItemLike[], currency: string, exchangeRate: number): void {
     if (items.length === 0) return;
     const mult = currency === 'THB' ? 1 : exchangeRate;
