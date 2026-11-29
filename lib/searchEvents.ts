@@ -23,7 +23,7 @@
  * - results_count   what the box showed for it; omitted when unknown (a
  *                   failed fetch shows an empty box but is not a zero-result
  *                   search)
- * - search_surface  which box: explore | desktop_nav (a dropdown pick) |
+ * - search_surface  which box: explore | desktop_nav (a dropdown pick) | game_landing |
  *                   marketplace | desktop_marketplace (a /?q= page, which is
  *                   where Enter in the desktop nav lands)
  * - resolved        whether the query names a Pokémon by an exact dictionary
@@ -48,7 +48,9 @@ import { sendGAEvent } from '@next/third-parties/google';
 import { getLoadedSearchDictionary } from '@/lib/search/dictionary';
 import { resolveForFilter } from '@/lib/search/resolve';
 
-export type SearchSurface = 'explore' | 'desktop_nav' | 'marketplace' | 'desktop_marketplace';
+// 'game_landing' is the price check on /pokemon and the other game landings
+// (components/desktop/LandingPriceSearch.tsx).
+export type SearchSurface = 'explore' | 'desktop_nav' | 'marketplace' | 'desktop_marketplace' | 'game_landing';
 
 interface SearchEvent {
     term: string;

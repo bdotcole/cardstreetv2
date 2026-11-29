@@ -10,7 +10,10 @@ import { getGame, thaiCardNoun } from '@/lib/games';
 import { getAllSets, type SetRow } from '@/lib/setPageData';
 import { buildAlternates, localePrefix, localizedUrl, requestPathLocale, BASE_URL, DEFAULT_OG_IMAGE } from '@/lib/i18nRouting';
 import { getSetLogoUrl } from '@/lib/imageUtils';
+import { getLandingPrices } from '@/lib/gameLandingPrices';
 import LandingCtaRow from '@/components/desktop/LandingCtaRow';
+import LandingPriceSearch from '@/components/desktop/LandingPriceSearch';
+import LandingPriceTable from '@/components/desktop/LandingPriceTable';
 
 // Per-game landing pages (/pokemon, /one-piece, /yugioh, /mtg, /lorcana,
 // /riftbound — middleware rewrites those clean URLs here for every device).
@@ -129,7 +132,16 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
     // lib/gameLandingSections.ts.
     const sections = getLandingSections(landing.gameId);
 
-    const allSets = await getAllSets();
+    // The set list and the price list are independent reads; the price list is
+    // cached across requests and never throws (lib/gameLandingPrices.ts).
+    const [allSets, priceBlocks] = await Promise.all([
+        getAllSets(),
+        landing.priceCheck ? getLandingPrices(landing.gameId) : Promise.resolve([]),
+    ]);
+    // Thai takes no space before ล่าสุด after Thai script ("การ์ดโปเกมอน"), but
+    // needs one after a Latin game name ("การ์ด Disney Lorcana").
+    const thaiNoun = thaiCardNoun(landing.gameId);
+    const thaiNounGap = /[฀-๿]$/.test(thaiNoun) ? '' : ' ';
     const gameSets = allSets.filter((s) => s.game === landing.gameId);
     const newest = gameSets.slice(0, SETS_SHOWN);
     const cardCount = gameSets.reduce((sum, s) => sum + (s.total || s.printed_total || 0), 0);
@@ -158,7 +170,32 @@ export default async function GameLandingPage({ params }: { params: Promise<{ sl
                 )}
             </header>
 
-            <section className="max-w-3xl space-y-4 text-sm md:text-base text-slate-300 leading-relaxed">
+            {/* The price check and the price list come before the prose. /pokemon
+                is reached by people searching for a card's price
+                ("เช็คราคาการ์ดโปเกม่อน"), and until 2026-11-29 the page made them
+                read three paragraphs and showed no price anywhere. On per game:
+                see `priceCheck` in lib/gameLanding.ts. */}
+            {landing.priceCheck && (
+                <>
+                    <LandingPriceSearch
+                        lang={lang}
+                        prefix={prefix}
+                        gameId={landing.gameId}
+                        heading={isThai ? `เช็คราคา${thaiNoun}` : `Check ${game.shortName} card prices`}
+                        placeholder={isThai ? 'พิมพ์ชื่อการ์ดที่ต้องการเช็คราคา' : 'Type the name of a card'}
+                        examples={landing.priceCheck.examples[l]}
+                    />
+
+                    <LandingPriceTable
+                        blocks={priceBlocks}
+                        lang={lang}
+                        prefix={prefix}
+                        title={isThai ? `ราคา${thaiNoun}${thaiNounGap}ล่าสุด` : `Latest ${game.shortName} card prices`}
+                    />
+                </>
+            )}
+
+            <section className={`${landing.priceCheck ? 'mt-10 ' : ''}max-w-3xl space-y-4 text-sm md:text-base text-slate-300 leading-relaxed`}>
                 {landing.intro[l].map((p) => (
                     <p key={p.slice(0, 24)}>{p}</p>
                 ))}

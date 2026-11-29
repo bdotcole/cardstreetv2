@@ -20,6 +20,20 @@ export interface GameLandingContent {
     /** meta description per locale. */
     description: { th: string; en: string };
     h1: { th: string; en: string };
+    /**
+     * Turns on the price check for this landing: the search box that shows a
+     * price as you type (components/desktop/LandingPriceSearch.tsx) and the list
+     * of the newest sets' highest-priced cards (LandingPriceTable.tsx).
+     *
+     * Per game on purpose. The list puts a set's dearest cards at the top of a
+     * page that ranks, so a wrong price there is the first thing a visitor
+     * reads. On 2026-11-29 the One Piece list would have opened with a Japanese
+     * OP-17 card at 338,186 baht. Read a game's top rows before switching it on.
+     *
+     * `examples` are card names offered as one-tap searches; use names the
+     * catalog search resolves in that language.
+     */
+    priceCheck?: { examples: { th: string[]; en: string[] } };
     intro: { th: string[]; en: string[] };
     faqs: GameLandingFaq[];
 }
@@ -45,6 +59,12 @@ export const GAME_LANDINGS: GameLandingContent[] = [
         h1: {
             th: 'การ์ดโปเกมอน (Pokémon TCG)',
             en: 'Pokémon TCG Cards in Thailand',
+        },
+        priceCheck: {
+            examples: {
+                th: ['พิคาชู', 'ลิซาร์ดอน', 'มิว', 'อีวุย'],
+                en: ['Pikachu', 'Charizard', 'Mew', 'Eevee'],
+            },
         },
         intro: {
             th: [
