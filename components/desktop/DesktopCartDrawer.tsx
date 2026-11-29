@@ -20,12 +20,11 @@ import { formatTHB, listingToCartItem } from '@/components/desktop/DesktopMarket
 import type { CartItem } from '@/types';
 import type { MarketplaceListing } from '@/services/marketplaceService';
 import { usePurchaseRegion, ensurePurchaseRegion } from '@/lib/hooks/usePurchaseRegion';
-import { trackPurchaseRegionBlocked, trackShopAddOnPicked, trackShopAddOnsShown } from '@/lib/commerceEvents';
+import { trackPurchaseRegionBlocked } from '@/lib/commerceEvents';
 import { isValidThaiPhone } from '@/lib/utils/phone';
 import { fetchSellerMinOrders, minOrderShortfall, minOrderMessage } from '@/lib/minOrder';
 import { fetchPublicSellers } from '@/lib/publicProfiles';
-import { loadShopAddOnCandidates, pickShopAddOns } from '@/lib/shopAddOns';
-import { conditionBadgeLabel } from '@/lib/listingDisplay';
+import ShopAddOns from '@/components/ShopAddOns';
 
 // Stripe Elements only loads when checkout actually opens — same lazy-load
 // the mobile shell uses.
@@ -114,55 +113,13 @@ export default function DesktopCartDrawer() {
         return null;
     })();
 
-    // "Add from this shop" (lib/shopAddOns.ts): while the cart is under a
-    // shop's minimum, a few of that shop's cards are offered right here, so
-    // the buyer can reach the minimum in one tap instead of leaving for the
-    // shop page. Fetched for the shop and the amount still missing, so it is
-    // asked again after an add or a remove, and what is on screen stays until
-    // the new answer lands. The service is imported on demand: this drawer is
-    // in the layout of every catalog page and most visits never get here.
-    const blockSellerId = minOrderBlock?.sellerId ?? null;
-    const blockShortfall = minOrderBlock?.shortfall ?? 0;
-    const cartIdKey = items.map((i) => i.id).join(',');
-    const [addOnPool, setAddOnPool] = useState<{ sellerId: string; rows: MarketplaceListing[] } | null>(null);
-    useEffect(() => {
-        if (!isOpen || !blockSellerId || blockShortfall <= 0) return;
-        let cancelled = false;
-        void (async () => {
-            try {
-                const { marketplaceService } = await import('@/services/marketplaceService');
-                const rows = await loadShopAddOnCandidates(
-                    (query) => marketplaceService.getShopAddOnRows(query),
-                    blockSellerId,
-                    blockShortfall,
-                    cartIdKey ? cartIdKey.split(',') : [],
-                );
-                if (!cancelled) setAddOnPool({ sellerId: blockSellerId, rows });
-            } catch {
-                // Nothing to offer; the "Browse this shop" link is still there.
-            }
-        })();
-        return () => { cancelled = true; };
-    }, [isOpen, blockSellerId, blockShortfall, cartIdKey]);
-    // Picked on every render from the rows in hand, so a card just added
-    // leaves the strip at once instead of waiting for the refetch.
-    const addOns = minOrderBlock && addOnPool?.sellerId === minOrderBlock.sellerId
-        ? pickShopAddOns(addOnPool.rows, minOrderBlock.shortfall, items.map((i) => i.id))
-        : [];
-    const addOnKey = addOns.map((l) => l.id).join(',');
-    useEffect(() => {
-        if (!isOpen || !addOnKey) return;
-        trackShopAddOnsShown(addOns.map((l) => ({ ...listingToCartItem(l), is_graded: l.is_graded })));
-        // Keyed on the ids shown: `addOns` is a new array on every render.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, addOnKey]);
+    // "Add from this shop" (components/ShopAddOns.tsx): a card picked there
+    // goes in through the cart's own addItem. Those rows are fetched without
+    // the seller join; the cart line they sit beside already carries the
+    // shop's name.
     const addAddOn = (listing: MarketplaceListing) => {
-        // These rows are fetched without the seller join; the cart line they
-        // sit beside already carries the shop's name.
         const sellerName = items.find((i) => i.sellerId === listing.seller_id)?.sellerName || '';
-        const item: CartItem = { ...listingToCartItem(listing), sellerName };
-        trackShopAddOnPicked(item);
-        addItem(item);
+        addItem({ ...listingToCartItem(listing), sellerName });
     };
 
     // Below a shop's minimum the fix is in that shop: take the buyer to the
@@ -472,45 +429,17 @@ export default function DesktopCartDrawer() {
                                     {/* Add from this shop. In the scrolling
                                         list, not the footer, so it never
                                         squeezes the cart lines off a short
-                                        phone; dashed so a suggestion does not
-                                        read as something already in the cart. */}
-                                    {minOrderBlock && addOns.length > 0 && (
-                                        <div className="pt-3">
-                                            <p className="text-[10px] font-black uppercase tracking-widest text-amber-300/90 mb-2">
-                                                {t('desktop.cart.addFromShop').replace('{min}', formatTHB(minOrderBlock.min))}
-                                            </p>
-                                            <div className="space-y-2">
-                                                {addOns.map((listing) => (
-                                                    <div key={listing.id} className="flex items-center gap-3 rounded-xl border border-dashed border-white/15 p-2.5">
-                                                        <span className="w-10 h-14 rounded-md bg-brand-darker overflow-hidden shrink-0 border border-white/10">
-                                                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                                                            <img
-                                                                src={getThumbnailUrl(listing.card_data.images?.small || listing.card_data.imageUrl)}
-                                                                alt=""
-                                                                loading="lazy"
-                                                                className={`w-full h-full ${listing.card_data.isSealed ? 'object-contain' : 'object-cover'}`}
-                                                            />
-                                                        </span>
-                                                        <div className="flex-1 min-w-0">
-                                                            <p className="text-sm font-bold text-white truncate">{listing.card_data.name}</p>
-                                                            <p className="text-[11px] text-slate-500 font-bold truncate">
-                                                                {conditionBadgeLabel(listing)}
-                                                                {listing.card_data.set ? ` · ${listing.card_data.set}` : ''}
-                                                            </p>
-                                                        </div>
-                                                        <span className="text-sm font-black text-brand-cyan shrink-0">{formatTHB(listing.price)}</span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => addAddOn(listing)}
-                                                            aria-label={`${t('desktop.card.addToCart')}: ${listing.card_data.name}`}
-                                                            className="w-9 h-9 rounded-lg bg-brand-cyan hover:bg-cyan-400 text-brand-darker transition-colors shrink-0"
-                                                        >
-                                                            <i className="fa-solid fa-plus text-xs" aria-hidden="true"></i>
-                                                        </button>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
+                                        phone. */}
+                                    {minOrderBlock && (
+                                        <ShopAddOns
+                                            sellerId={minOrderBlock.sellerId}
+                                            shortfall={minOrderBlock.shortfall}
+                                            minOrder={minOrderBlock.min}
+                                            inCartIds={items.map((i) => i.id)}
+                                            onAdd={addAddOn}
+                                            formatPrice={formatTHB}
+                                            className="pt-3"
+                                        />
                                     )}
                                 </div>
 

@@ -3150,6 +3150,7 @@ export default function HomePage() {
                     onClose={() => setIsCartOpen(false)}
                     cart={cart}
                     onRemoveItem={handleRemoveFromCart}
+                    onAddItem={handleAddToCart}
                     onCheckout={handleCheckout}
                     onBrowseSeller={(sellerId, sellerName) => { void openSellerShop(sellerId, { display_name: sellerName }); }}
                     currencySymbol={currencySymbol}

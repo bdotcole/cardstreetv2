@@ -436,7 +436,8 @@
         "removeOne": "Remove one",
         "each": "each",
         "chooseSeller": "Pick a seller above",
-        "addMoreFromShop": "Add more from this shop"
+        "addMoreFromShop": "Add more from this shop",
+        "addFromShop": "Add from this shop to reach {min}"
     },
     "purchaseRegion": {
         "title": "Available in Thailand only",
@@ -961,8 +962,7 @@
             "toastPaymentReceived": "Payment received — track your order under Orders",
             "toastPaymentFailed": "Payment failed",
             "replaceSellerConfirm": "Your cart has cards from {seller}. Checkout is one seller at a time — replace the cart with this card?",
-            "browseShop": "Browse this shop",
-            "addFromShop": "Add from this shop to reach {min}"
+            "browseShop": "Browse this shop"
         },
         "searchListingsFor": "See marketplace listings for",
         "viewProfile": "View my profile"

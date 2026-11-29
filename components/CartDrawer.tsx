@@ -5,12 +5,17 @@ import { useConditionTranslation } from '@/lib/hooks/useCardTranslations';
 import { getThumbnailUrl } from '@/lib/imageUtils';
 import { createClient } from '@/lib/supabase/client';
 import { fetchSellerMinOrders, minOrderShortfall, minOrderMessage } from '@/lib/minOrder';
+import ShopAddOns from '@/components/ShopAddOns';
 
 interface CartDrawerProps {
     isOpen: boolean;
     onClose: () => void;
     cart: CartItem[];
     onRemoveItem: (id: string) => void;
+    /** Adds a card offered by "Add from this shop" (components/ShopAddOns.tsx),
+     *  through the shell's own add-to-cart so the usual events fire. Without
+     *  it the cart shows no suggestions. */
+    onAddItem?: (item: CartItem) => void;
     /** `sellerId` narrows checkout to one seller's items — a TH PaymentIntent
      *  belongs to a single connected account, so a mixed cart cannot go through
      *  in one charge. Omitted for a single-seller cart. */
@@ -27,6 +32,7 @@ const CartDrawer: React.FC<CartDrawerProps> = ({
     onClose,
     cart,
     onRemoveItem,
+    onAddItem,
     onCheckout,
     onBrowseSeller,
     currencySymbol,
@@ -35,6 +41,7 @@ const CartDrawer: React.FC<CartDrawerProps> = ({
     const { t, isThai } = useTranslation();
     const translateCondition = useConditionTranslation();
     const total = useMemo(() => cart.reduce((sum, item) => sum + item.price, 0), [cart]);
+    const cartIds = useMemo(() => cart.map((item) => item.id), [cart]);
 
     // Identical copies (same card, price, condition — sibling listings, see
     // lib/listingSiblings.ts) read as one line with a count. Each still holds
@@ -255,6 +262,29 @@ const CartDrawer: React.FC<CartDrawerProps> = ({
                                 </button>
                             </div>
                             ))}
+                            {/* Under this shop's minimum: a few of its cards,
+                                each added with one tap, so the buyer does not
+                                have to leave the cart to reach it. Below the
+                                shop's own lines, so the card the buyer came
+                                for stays first. */}
+                            {onAddItem && sellerId !== 'unknown' && (sellerShortfall[sellerId]?.shortfall ?? 0) > 0 && (
+                                <ShopAddOns
+                                    sellerId={sellerId}
+                                    shortfall={sellerShortfall[sellerId].shortfall}
+                                    minOrder={sellerShortfall[sellerId].min}
+                                    inCartIds={cartIds}
+                                    formatPrice={formatDisplayPrice}
+                                    onAdd={(listing) => onAddItem({
+                                        id: listing.id,
+                                        cardId: listing.card_id,
+                                        card: listing.card_data,
+                                        price: listing.price,
+                                        sellerId: listing.seller_id,
+                                        sellerName,
+                                        condition: listing.condition,
+                                    })}
+                                />
+                            )}
                             {bySeller.length > 1 && (
                                 <button
                                     onClick={() => onCheckout(shippingFee, sellerId)}

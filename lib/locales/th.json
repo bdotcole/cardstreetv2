@@ -436,7 +436,8 @@
         "removeOne": "ลด 1 ชิ้น",
         "each": "ต่อชิ้น",
         "chooseSeller": "เลือกผู้ขายด้านบน",
-        "addMoreFromShop": "เพิ่มการ์ดจากร้านนี้"
+        "addMoreFromShop": "เพิ่มการ์ดจากร้านนี้",
+        "addFromShop": "เพิ่มจากร้านนี้ให้ถึง {min}"
     },
     "purchaseRegion": {
         "title": "ใช้ได้เฉพาะในประเทศไทย",
@@ -962,8 +963,7 @@
             "toastPaymentReceived": "ได้รับการชำระเงินแล้ว — ติดตามคำสั่งซื้อได้ที่หน้าคำสั่งซื้อ",
             "toastPaymentFailed": "ชำระเงินไม่สำเร็จ",
             "replaceSellerConfirm": "ตะกร้าของคุณมีการ์ดจาก {seller} การชำระเงินทำได้ครั้งละหนึ่งผู้ขาย — แทนที่ตะกร้าด้วยการ์ดใบนี้หรือไม่?",
-            "browseShop": "ดูร้านนี้",
-            "addFromShop": "เพิ่มจากร้านนี้ให้ถึง {min}"
+            "browseShop": "ดูร้านนี้"
         },
         "searchListingsFor": "ดูรายการขายในตลาดสำหรับ",
         "viewProfile": "ดูโปรไฟล์ของฉัน"
