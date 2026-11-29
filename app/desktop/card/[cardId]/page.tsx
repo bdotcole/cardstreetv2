@@ -294,7 +294,7 @@ function buildProductJsonLd(card: Card, listings: MarketplaceListing[], pathLoca
 
 export default async function DesktopCardPage({ params }: { params: Promise<{ cardId: string }> }) {
     const { cardId } = await params;
-    const { card, listings, setId } = await getCardPageData(cardId);
+    const { card, listings, setId, shopMinimums } = await getCardPageData(cardId);
     if (!card) {
         // Catalog dedupes and re-keys left Google holding ids that moved rather
         // than vanished (see lib/cardAliasCandidates.ts). Send those to the live
@@ -325,6 +325,7 @@ export default async function DesktopCardPage({ params }: { params: Promise<{ ca
                 cardId={cardId}
                 initialCard={card}
                 initialListings={listings}
+                shopMinimums={shopMinimums}
                 setId={setId}
                 summary={summary}
                 siblings={siblings}

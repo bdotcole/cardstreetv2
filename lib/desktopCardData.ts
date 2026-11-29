@@ -9,6 +9,7 @@ import { normalizeCard } from '@/lib/utils/normalizeCard';
 import { mapSealedRowToProduct, sealedProductToCard, SealedProductRow } from '@/lib/sealedProduct';
 import { attachSellers } from '@/lib/publicProfiles';
 import { attachWatchCounts } from '@/lib/listingWatches';
+import { fetchSellerMinOrders } from '@/lib/minOrder';
 import type { Card, SiblingCard } from '@/types';
 import type { MarketplaceListing } from '@/services/marketplaceService';
 
@@ -217,7 +218,13 @@ export const getSetSiblings = cache(
 // React cache() dedupes the query across generateMetadata + the page body
 // within a single request (both call this for the same cardId).
 export const getCardPageData = cache(
-    async (cardId: string): Promise<{ card: Card | null; listings: MarketplaceListing[]; setId: string | null }> => {
+    async (cardId: string): Promise<{
+        card: Card | null;
+        listings: MarketplaceListing[];
+        setId: string | null;
+        /** seller id -> that shop's minimum order in THB; only shops with one in force. */
+        shopMinimums: Record<string, number>;
+    }> => {
         const supabase = await createClient();
 
         const { data: rows } = await supabase
@@ -231,9 +238,18 @@ export const getCardPageData = cache(
             ...r,
             card_data: normalizeCard(r.card_data, r.card_id),
         })) as MarketplaceListing[];
-        const [listings] = await Promise.all([
+        // Shop minimums ride along so the phone buy bar can tell, in the HTML,
+        // whether its copy can be checked out on its own. It cannot on most
+        // cards: on 2026-11-29, 532 of the 946 listed cards had a cheapest copy
+        // under its shop's minimum (a shop that never set one gets 60 baht), and
+        // offering Buy Now there sends the buyer to the shop instead of to
+        // payment. One more public_profiles read, only for cards with listings;
+        // fetchSellerMinOrders answers {} on any failure, which the bar reads as
+        // "no minimum known" and the checkout gates still enforce.
+        const [listings, , shopMinimums] = await Promise.all([
             attachSellers(supabase, listingRows),
             attachWatchCounts(supabase, listingRows),
+            fetchSellerMinOrders(supabase, listingRows.map((r) => r.seller_id)),
         ]);
 
         // The card resolves from (in order) the cheapest active listing's frozen
@@ -297,6 +313,6 @@ export const getCardPageData = cache(
             }
         }
 
-        return { card, listings, setId };
+        return { card, listings, setId, shopMinimums };
     }
 );

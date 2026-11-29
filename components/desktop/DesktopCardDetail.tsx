@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
@@ -21,6 +21,7 @@ import { useToast } from '@/lib/contexts/ToastContext';
 import AuthModal from '@/components/AuthModal';
 import OfferModal from '@/components/OfferModal';
 import PriceHistoryChart from '@/components/PriceHistoryChart';
+import { minOrderNote, minOrderShortfall } from '@/lib/minOrder';
 
 // OBO best-offer is dark-launched behind this flag; nothing renders when off.
 const OFFERS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_OFFERS === '1';
@@ -63,10 +64,31 @@ function listingPhotos(listing: MarketplaceListing): string[] {
     );
 }
 
+// Shared by the listing rows and the phone buy bar, so the copy the bar sells
+// wears the same badge as its row further down the page.
+function conditionBadgeClass(listing: MarketplaceListing): string {
+    if (listing.is_graded) return 'bg-brand-cyan/15 text-brand-cyan border-brand-cyan/30';
+    return isTopCondition(listing)
+        ? 'bg-brand-green/15 text-brand-green border-brand-green/30'
+        : 'bg-slate-700/60 text-slate-300 border-slate-600';
+}
+
+// Below lg the page is a two-column grid whose children are placed one by one
+// (see the layout comment in the component). Every block under the art-and-name
+// row spans both columns; the order utilities only take effect while the right
+// column is display:contents, and lg:order-none hands the desktop back its
+// source order.
+const PHONE_FULL_ROW = 'col-span-2 min-w-0 lg:order-none';
+
+// A stable default, so a page rendered without minimums does not hand the
+// component a new object on every render.
+const EMPTY_MINIMUMS: Record<string, number> = {};
+
 export default function DesktopCardDetail({
     cardId,
     initialCard = null,
     initialListings = [],
+    shopMinimums = EMPTY_MINIMUMS,
     setId = null,
     summary = null,
     siblings = [],
@@ -77,6 +99,10 @@ export default function DesktopCardDetail({
     // (SEO) and there's no loading flash. When present we skip the client fetch.
     initialCard?: Card | null;
     initialListings?: MarketplaceListing[];
+    // seller id -> that shop's minimum order (THB), resolved server-side with
+    // the listings; only shops with a minimum in force appear. Empty when it
+    // could not be read, which the buy bar treats as "no minimum known".
+    shopMinimums?: Record<string, number>;
     // The card's set id, for the breadcrumb link to its set page.
     setId?: string | null;
     // Localized, per-card prose built server-side (buildCardSummary) so the page
@@ -94,7 +120,7 @@ export default function DesktopCardDetail({
 }) {
     // Shared auth state from the cart provider (single gotrue subscription
     // for the whole desktop shell).
-    const { addItem, user, items: cartItems } = useDesktopCart();
+    const { addItem, buyNow, openCart, user, items: cartItems } = useDesktopCart();
     // Each Add to Cart click takes the next copy of a multi-unit listing that
     // is not in the cart yet; with every copy taken the button rests.
     const nextUnitId = (listing: MarketplaceListing): string | undefined =>
@@ -127,6 +153,13 @@ export default function DesktopCardDetail({
     const [pendingOfferListingIds, setPendingOfferListingIds] = useState<Set<string>>(new Set());
     // The listing whose seller photos are open full-size (null = viewer closed).
     const [photoListing, setPhotoListing] = useState<MarketplaceListing | null>(null);
+    // The catalog art opened full-size. Below lg the art is a thumbnail beside
+    // the name, so this is the only way a phone visitor sees the card large.
+    const [artOpen, setArtOpen] = useState(false);
+    // The phone buy bar steps aside once the reader is past the card's own
+    // content, so it never sits on top of the footer's last links.
+    const endRef = useRef<HTMLDivElement>(null);
+    const [pastEnd, setPastEnd] = useState(false);
 
     const handleAddToCollection = async () => {
         if (!card) return;
@@ -249,14 +282,32 @@ export default function DesktopCardDetail({
         };
     }, [user]);
 
-    // Escape closes the photo viewer. Registered only while it is open so the
-    // page keeps no stray key listener.
+    // Escape closes whichever viewer is open. Registered only while one is, so
+    // the page keeps no stray key listener.
     useEffect(() => {
-        if (!photoListing) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPhotoListing(null); };
+        if (!photoListing && !artOpen) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            setPhotoListing(null);
+            setArtOpen(false);
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [photoListing]);
+    }, [photoListing, artOpen]);
+
+    // Watches the marker at the end of the card's content. "Past it" is in view
+    // or already above the viewport: an observer alone reports the second case
+    // as not intersecting, which would bring the bar back over the footer.
+    const hasCard = !!card;
+    useEffect(() => {
+        const marker = endRef.current;
+        if (!marker || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(([entry]) => {
+            setPastEnd(entry.isIntersecting || entry.boundingClientRect.top < 0);
+        });
+        observer.observe(marker);
+        return () => observer.disconnect();
+    }, [hasCard, loading]);
 
     // ─── Derived market stats (all real, straight off the live listings array) ──
     const marketPrice = card?.marketPrice ?? 0;
@@ -272,6 +323,22 @@ export default function DesktopCardDetail({
         [listings],
     );
     const lowestDeal = marketPrice > 0 && listings.length ? getDealPercent(lowest, marketPrice) : null;
+    // What the phone buy bar sells: the cheapest copy the viewer can buy, so
+    // never one of their own. Grouped first, because Add to cart takes the next
+    // free unit of a multi-copy listing exactly as its row does.
+    const viewerId = user?.id;
+    const barListing = useMemo(() => {
+        const buyable = groupSiblingListings(listings).filter((l) => l.seller_id !== viewerId);
+        return buyable.length ? buyable.reduce((a, b) => (a.price <= b.price ? a : b)) : null;
+    }, [listings, viewerId]);
+    // A shop's minimum applies to the buyer's total from that shop, and Buy Now
+    // checks out this one copy by itself. So Buy Now is offered only when the
+    // copy clears its shop's minimum alone; under it the bar names the minimum
+    // and offers the cart, whose drawer already says how much is missing and
+    // links to the shop. Offering Buy Now anyway would take the buyer to the
+    // shop page instead of to payment, on more than half of all listed cards.
+    const barMinimum = barListing ? shopMinimums[barListing.seller_id] ?? 0 : 0;
+    const barBuyableAlone = !!barListing && minOrderShortfall(barListing.price, barMinimum) === 0;
 
     // Freshness of the market price. cardMapper now emits null when there's no
     // real market-data timestamp, so any present, parseable value is genuine.
@@ -374,47 +441,74 @@ export default function DesktopCardDetail({
                 <span className="text-slate-300">{card.name}</span>
             </nav>
 
-            <div className="grid grid-cols-1 lg:grid-cols-[minmax(280px,380px)_1fr] gap-10 mt-6">
+            {/* Two layouts from one source order.
+                lg and up: art on the left, everything else in the right column,
+                exactly as before.
+                Below lg: these pages are what a phone arriving from search
+                lands on, and the full-width art used to fill the first screen,
+                with the price a screen down and the first buy button two
+                screens down (measured 2026-11-29 at 375x812: art to 663px,
+                first Add to cart at 1711px). So the art becomes a thumbnail
+                beside the name, the right column dissolves (display:contents)
+                and its blocks are re-ordered as grid rows: price panel first,
+                then the collection buttons, the summary, the chart, the
+                listings. The DOM order is unchanged, so crawlers and screen
+                readers read the page as they always did. */}
+            <div className="grid grid-cols-[8.25rem_minmax(0,1fr)] gap-x-4 sm:grid-cols-[12.5rem_minmax(0,1fr)] sm:gap-x-6 lg:grid-cols-[minmax(280px,380px)_1fr] lg:gap-10 mt-6">
                 <div>
-                    <div className="relative aspect-[3/4] rounded-2xl overflow-hidden border border-white/10 bg-brand-darker lg:sticky lg:top-24">
+                    <button
+                        type="button"
+                        onClick={() => setArtOpen(true)}
+                        aria-label={t('desktop.card.enlargeArt')}
+                        className="relative block w-full aspect-[3/4] rounded-xl lg:rounded-2xl overflow-hidden border border-white/10 bg-brand-darker cursor-zoom-in lg:sticky lg:top-24"
+                    >
                         <Image
                             src={imageUrl}
                             alt={card.name}
                             fill
-                            sizes="380px"
+                            sizes="(min-width: 1024px) 380px, (min-width: 640px) 200px, 132px"
                             priority
                             unoptimized={shouldSkipNextOptimization(imageUrl)}
                             onError={() => setCatalogArtFailed(true)}
                             className={card.isSealed ? 'object-contain p-4' : 'object-cover'}
                         />
-                    </div>
+                        {/* Says the thumbnail opens. Not needed at lg, where
+                            the art is already large. */}
+                        <span className="lg:hidden absolute bottom-1.5 right-1.5 w-6 h-6 rounded-full bg-black/65 flex items-center justify-center" aria-hidden="true">
+                            <i className="fa-solid fa-magnifying-glass-plus text-[10px] text-white"></i>
+                        </span>
+                    </button>
                 </div>
 
-                <div>
-                    <h1 className="text-3xl font-black text-white">{card.name}</h1>
-                    <p className="text-sm text-slate-400 font-bold uppercase tracking-wide mt-2">
-                        {card.set}
-                        {/* Sealed products have no collector number or rarity */}
-                        {!card.isSealed && card.number ? ` · #${card.number}` : ''}
-                        {!card.isSealed && card.rarity ? ` · ${card.rarity}` : ''}
-                    </p>
+                <div className="contents lg:block">
+                    <div className="self-center min-w-0">
+                        <h1 className="text-xl sm:text-2xl lg:text-3xl leading-tight lg:leading-9 font-black text-white break-words">{card.name}</h1>
+                        <p className="text-xs lg:text-sm text-slate-400 font-bold uppercase tracking-wide mt-1.5 lg:mt-2">
+                            {card.set}
+                            {/* Sealed products have no collector number or rarity */}
+                            {!card.isSealed && card.number ? ` · #${card.number}` : ''}
+                            {!card.isSealed && card.rarity ? ` · ${card.rarity}` : ''}
+                        </p>
+                    </div>
 
                     {summary && (
-                        <p className="text-sm text-slate-400 leading-relaxed mt-4 max-w-2xl">{summary}</p>
+                        <p className={`${PHONE_FULL_ROW} order-3 text-sm text-slate-400 leading-relaxed mt-4 max-w-2xl`}>{summary}</p>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-3 mt-5">
+                    {/* Tighter below lg so the two Thai labels share one row on a
+                        375px phone instead of taking two. */}
+                    <div className={`${PHONE_FULL_ROW} order-2 flex flex-wrap items-center gap-2 lg:gap-3 mt-5`}>
                         <button
                             onClick={handleAddToCollection}
                             disabled={addingToCollection}
-                            className="inline-flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+                            className="inline-flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-bold px-3.5 lg:px-5 py-2.5 rounded-xl transition-colors disabled:opacity-50"
                         >
                             <i className="fa-solid fa-plus text-xs text-brand-green"></i>
                             {t('desktop.collection.addToCollection')}
                         </button>
                         <button
                             onClick={handleToggleWishlist}
-                            className="inline-flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-bold px-5 py-2.5 rounded-xl transition-colors"
+                            className="inline-flex items-center gap-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-bold px-3.5 lg:px-5 py-2.5 rounded-xl transition-colors"
                         >
                             <i className={`${isInWishlist(card.id) ? 'fa-solid text-brand-red' : 'fa-regular text-slate-400'} fa-heart text-xs`}></i>
                             {isInWishlist(card.id) ? t('desktop.collection.wishlisted') : t('desktop.collection.addToWishlist')}
@@ -423,7 +517,7 @@ export default function DesktopCardDetail({
 
                     {/* ─── Market overview: real price + live ask stats + graded dashboard ─── */}
                     {showMarketPanel && (
-                        <div className="mt-6 rounded-2xl bg-white/5 border border-white/10 p-5">
+                        <div className={`${PHONE_FULL_ROW} order-1 mt-6 rounded-2xl bg-white/5 border border-white/10 p-5`}>
                             <div className={`${microLabel} mb-4`}>{t('desktop.card.marketTitle')}</div>
 
                             {/* Band 1 — stat strip. Each block renders only when its data exists. */}
@@ -513,12 +607,13 @@ export default function DesktopCardDetail({
                         currentPriceThb={marketPrice}
                         isThai={isThai}
                         title={t('priceHistory.title')}
-                        panelClassName="mt-6 rounded-2xl bg-white/5 border border-white/10 p-5"
+                        panelClassName={`${PHONE_FULL_ROW} order-4 mt-6 rounded-2xl bg-white/5 border border-white/10 p-5`}
                         titleClassName={`${microLabel} mb-4`}
                     />
 
-                    {/* ─── Listings ─── */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 mt-10 mb-4">
+                    {/* ─── Listings ─── The id is the phone buy bar's "see all"
+                        target; scroll-mt clears the sticky header. */}
+                    <div id="listings" className={`${PHONE_FULL_ROW} order-5 scroll-mt-24 flex flex-wrap items-center justify-between gap-3 mt-10 mb-4`}>
                         <h2 className="text-sm font-black text-white uppercase tracking-widest">
                             {t('desktop.card.activeListings')} <span className="text-slate-500">({listings.length})</span>
                         </h2>
@@ -555,7 +650,7 @@ export default function DesktopCardDetail({
                     </div>
 
                     {listings.length === 0 ? (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                        <div className={`${PHONE_FULL_ROW} order-5 flex flex-wrap items-center gap-x-4 gap-y-3`}>
                             <p className="text-slate-500 text-sm">{t('desktop.card.noListings')}</p>
                             {/* Stays a button when on: a static line that ignores
                                 clicks reads as broken. */}
@@ -581,7 +676,7 @@ export default function DesktopCardDetail({
                             )}
                         </div>
                     ) : (
-                        <div>
+                        <div className={`${PHONE_FULL_ROW} order-5`}>
                             {/* Column labels — aligned to the same grid as the rows (sm+ only). */}
                             <div className={`hidden ${ROW_GRID} px-4 pb-2 ${microLabel}`}>
                                 <span>{t('desktop.card.photoColumn')}</span>
@@ -595,17 +690,11 @@ export default function DesktopCardDetail({
                             <div className="space-y-2">
                                 {visibleListings.map((listing) => {
                                     const trust = getSellerTrust(listing.seller);
-                                    const graded = listing.is_graded;
-                                    const top = isTopCondition(listing);
                                     const dealPct = marketPrice > 0 ? getDealPercent(listing.price, marketPrice) : null;
                                     const isBest = listings.length > 1 && listing.id === bestId;
                                     const photos = listingPhotos(listing);
                                     const photoThumb = getOptimizedImageUrl(photos[0], 120, 75);
-                                    const badgeClass = graded
-                                        ? 'bg-brand-cyan/15 text-brand-cyan border-brand-cyan/30'
-                                        : top
-                                            ? 'bg-brand-green/15 text-brand-green border-brand-green/30'
-                                            : 'bg-slate-700/60 text-slate-300 border-slate-600';
+                                    const badgeClass = conditionBadgeClass(listing);
                                     return (
                                         <div
                                             key={listing.id}
@@ -828,6 +917,129 @@ export default function DesktopCardDetail({
                         ))}
                     </div>
                 </section>
+            )}
+
+            {/* End of the card's own content: the phone buy bar watches this. */}
+            <div ref={endRef} aria-hidden="true"></div>
+
+            {/* Phone buy bar. The cheapest copy and its condition, with a way to
+                buy it, on every screen of the page until the footer. Two
+                states (see barBuyableAlone): a copy that can be checked out by
+                itself gets Buy Now, the cart's own buyNow (one item, straight
+                to the gated checkout, the call the marketplace tiles make); a
+                copy under its shop's minimum says so and leads with the cart.
+                z-40 keeps it under the header's menus and the cart drawer
+                (both z-50). */}
+            {barListing && !pastEnd && (
+                <div
+                    className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-brand-darker/95 backdrop-blur"
+                    style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+                >
+                    <div className="flex items-center gap-2.5 px-4 py-2.5">
+                        <a href="#listings" className="min-w-0 flex-1">
+                            {/* Wraps the badge under the price when a long
+                                price and a graded label ("PSA 10") meet a
+                                narrow phone, instead of running into the
+                                buttons. */}
+                            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="text-xl font-black text-brand-cyan leading-none whitespace-nowrap">{formatTHB(barListing.price)}</span>
+                                <span className={`shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded border ${conditionBadgeClass(barListing)}`}>
+                                    {conditionBadgeLabel(barListing)}
+                                </span>
+                            </span>
+                            {barBuyableAlone ? (
+                                <span className="block text-[11px] text-slate-400 font-bold truncate mt-1.5">
+                                    {barListing.seller?.display_name || barListing.seller?.username || t('desktop.unknownSeller')}
+                                    {listings.length > 1 && (
+                                        <span className="text-slate-500">
+                                            {` · ${listings.length} ${t('desktop.card.statListings').toLowerCase()}`}
+                                        </span>
+                                    )}
+                                </span>
+                            ) : (
+                                // Wraps, never truncates: on a 360px phone the
+                                // Thai note is a few pixels too long for one
+                                // line, and an ellipsis would cut the amount.
+                                <span className="block text-[11px] leading-snug text-amber-300/90 font-bold mt-1.5">
+                                    {minOrderNote(isThai, barMinimum)}
+                                </span>
+                            )}
+                        </a>
+                        {barBuyableAlone ? (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const id = nextUnitId(barListing);
+                                        if (id) addItem({ ...listingToCartItem(barListing), id });
+                                    }}
+                                    disabled={!nextUnitId(barListing)}
+                                    aria-label={t('desktop.card.addToCart')}
+                                    className="shrink-0 h-11 px-3 inline-flex items-center gap-1.5 rounded-xl bg-white/5 border border-white/15 text-white text-xs font-black transition-colors active:bg-white/10 disabled:opacity-40"
+                                >
+                                    <i className="fa-solid fa-cart-plus" aria-hidden="true"></i>
+                                    {/* The label needs the width of a larger
+                                        phone; under it the icon stands alone,
+                                        named by aria-label. */}
+                                    <span className="hidden min-[430px]:inline">{t('desktop.card.addToCart')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => buyNow(listingToCartItem(barListing))}
+                                    className="shrink-0 h-11 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-green text-brand-darker text-sm font-black transition-colors active:bg-brand-green/90"
+                                >
+                                    <i className="fa-solid fa-bolt text-xs" aria-hidden="true"></i>
+                                    {t('marketplace.buyNow')}
+                                </button>
+                            </>
+                        ) : (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const id = nextUnitId(barListing);
+                                    if (id) addItem({ ...listingToCartItem(barListing), id });
+                                    // Every copy already in the cart: the tap
+                                    // still has somewhere to go.
+                                    else openCart();
+                                }}
+                                className="shrink-0 h-11 px-4 inline-flex items-center gap-1.5 rounded-xl bg-brand-cyan text-brand-darker text-sm font-black transition-colors active:bg-cyan-400"
+                            >
+                                <i className="fa-solid fa-cart-plus text-xs" aria-hidden="true"></i>
+                                {t('desktop.card.addToCart')}
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* The catalog art, full size. Tap anywhere to close. */}
+            {artOpen && (
+                <div
+                    className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={card.name}
+                    onClick={() => setArtOpen(false)}
+                >
+                    <div className="absolute inset-0 bg-black/90 backdrop-blur-sm"></div>
+                    <div className="relative w-full max-w-[min(92vw,35rem)] aspect-[3/4] max-h-[86dvh]">
+                        <Image
+                            src={imageUrl}
+                            alt={card.name}
+                            fill
+                            sizes="(min-width: 640px) 560px, 92vw"
+                            unoptimized={shouldSkipNextOptimization(imageUrl)}
+                            className="object-contain"
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        aria-label={t('desktop.card.closePhotos')}
+                        className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors"
+                    >
+                        <i className="fa-solid fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
             )}
 
             <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} />
