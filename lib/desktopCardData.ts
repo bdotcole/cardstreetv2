@@ -24,8 +24,14 @@ const LISTING_SELECT = `
 // Catalog columns the card mapper needs to derive the live market price +
 // freshness (and the breadcrumb set_id). Mirrors the client fetch in
 // DesktopCardDetail and marketplaceService's catalog fallback.
+//
+// `game` must be projected: the mapper falls back to 'pokemon' when the row
+// carries none, which until 2026-11-29 stamped every unlisted Magic, Yu-Gi-Oh,
+// One Piece, Lorcana and Riftbound card page with the Pokémon brand in its
+// Product structured data. The indexing rule (lib/cardIndexing.ts) also
+// branches on it.
 const CATALOG_SELECT =
-    'id, name, english_name, set_id, number, rarity, image_small, image_large, language, raw_data->tcgplayer, pokemon_sets(name, printed_total, total), market_values(condition, language, market_avg, currency, last_updated)';
+    'id, name, english_name, set_id, number, rarity, image_small, image_large, language, game, raw_data->tcgplayer, pokemon_sets(name, printed_total, total), market_values(condition, language, market_avg, currency, last_updated)';
 
 /** Tiles rendered in the "more from this set" block. */
 const SIBLING_COUNT = 12;

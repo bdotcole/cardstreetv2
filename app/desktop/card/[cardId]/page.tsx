@@ -8,6 +8,7 @@ import { resolveCardAlias } from '@/lib/cardAliases';
 import { buildAlternates, localePrefix, localizedUrl, requestPathLocale, BASE_URL } from '@/lib/i18nRouting';
 import { getOptimizedImageUrl } from '@/lib/imageUtils';
 import { getGame } from '@/lib/games';
+import { isCardPageIndexable } from '@/lib/cardIndexing';
 import type { Card, SiblingCard } from '@/types';
 import type { MarketplaceListing } from '@/services/marketplaceService';
 
@@ -185,11 +186,29 @@ export async function generateMetadata({ params }: { params: Promise<{ cardId: s
     const ogImage = getOptimizedImageUrl(card.images?.large || card.imageUrl || card.images?.small, 600, 85);
 
     const pathLocale = await requestPathLocale();
+    // Only pages a searcher can use are offered to search engines; the rule and
+    // the measurement behind it live in lib/cardIndexing.ts, which the cards
+    // sitemap reads too. The rest stay live for people and keep passing their
+    // links (noindex, follow). They carry no canonical or hreflang, like every
+    // other noindexed route here: annotating a noindexed page is a conflicting
+    // signal.
+    //
+    // The card mapper never leaves the image empty: an imageless catalog row
+    // gets a placeholder URL, which is not art.
+    const art = card.images?.small || card.images?.large || card.imageUrl || '';
+    const indexable = isCardPageIndexable({
+        game: card.game,
+        hasImage: Boolean(art) && !/\/placeholder\.png$/.test(art),
+        marketPrice: card.marketPrice || 0,
+        activeListings: listings.length,
+    });
     return {
         metadataBase: new URL(BASE_URL),
         title,
         description,
-        alternates: buildAlternates(`/card/${cardId}`, pathLocale),
+        ...(indexable
+            ? { alternates: buildAlternates(`/card/${cardId}`, pathLocale) }
+            : { robots: { index: false, follow: true } }),
         openGraph: {
             title,
             description,

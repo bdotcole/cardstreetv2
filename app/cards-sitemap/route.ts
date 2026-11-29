@@ -1,9 +1,11 @@
 import { BASE_URL } from '@/lib/i18nRouting';
 import { sitemapPageCount } from '@/lib/cardSitemap';
 
-// Sitemap index for the ~100k card detail pages. Split into numbered child
-// sitemaps (/cards-sitemap/0, /cards-sitemap/1, ...) because one file can't hold
-// them all. Referenced from robots.ts. Cached a day — the card set changes slowly.
+// Sitemap index for the card detail pages we ask search engines to index
+// (~58k of ~133k cards; the rule is lib/cardIndexing.ts). Split into numbered
+// child sitemaps (/cards-sitemap/0, /cards-sitemap/1, ...) because one file
+// can't hold them all. Referenced from robots.ts. Cached a day — the card set
+// changes slowly.
 //
 // NO <lastmod> HERE, AND THAT IS DELIBERATE. This used to stamp every entry with
 // `new Date()` — "all 100+ child sitemaps changed just now", on every fetch.
