@@ -63,6 +63,10 @@
             "schedule": "0 10 * * *"
         },
         {
+            "path": "/api/cron/tcgplayer-prices?game=onepiece",
+            "schedule": "10 21 * * *"
+        },
+        {
             "path": "/api/cron/pricecharting?game=pokemon",
             "schedule": "0 15 * * *"
         },

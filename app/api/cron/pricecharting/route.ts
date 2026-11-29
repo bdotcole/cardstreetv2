@@ -17,6 +17,14 @@ import {
 } from '@/lib/pricecharting';
 import { PUBLIC_MIN_LISTING_PRICE_THB } from '@/lib/pricingFloors';
 import { EXCHANGE_RATES } from '@/constants';
+import {
+    chunkByLength,
+    isOwnedByTcgplayer,
+    priceChangePoints,
+    utcMs,
+    vendorOfLinks,
+    type PriorPrice,
+} from '@/lib/tcgplayerPrices';
 
 // PRICECHARTING IS THE ONLY MARKET-DATA VENDOR FROM 2026-10 (JustTCG cancelled at
 // its ~10-12 billing date). Each run now writes, for one game's mapped cards:
@@ -43,6 +51,12 @@ import { EXCHANGE_RATES } from '@/constants';
 // pointing at justtcg.com) is taken over by the first PriceCharting price for that
 // card; its old value is recorded as a 'justtcg' change point so the chart's history
 // stays attributed to the vendor that produced it.
+//
+// ONE EXCEPTION TO "ONLY VENDOR", FROM 2026-11-29: the ungraded price of English
+// One Piece cards comes from TCGplayer (app/api/cron/tcgplayer-prices; the why and
+// the measurement are in lib/tcgplayerPrices.ts). This run still writes those
+// cards' graded rows, and skips a Raw_NM row TCGplayer wrote in the last three
+// days. A row TCGplayer stops writing comes back to this run by itself.
 
 // Daily PriceCharting refresh. Graded + sealed prices move slowly, so this only
 // re-fetches a bounded, stalest-first slice each run (by PriceCharting product id,
@@ -182,53 +196,11 @@ const THB_PER_USD = 1 / (EXCHANGE_RATES['USD'] || 0.028);
 // The game ids accepted on `?game=`.
 const SCHEDULED_GAMES = new Set(['pokemon', 'yugioh', 'mtg', 'onepiece', 'lorcana', 'riftbound']);
 
-// market_values.last_updated is `timestamp without time zone` holding UTC, so the
-// string comes back with no zone; read it as UTC, not local time.
-function utcMs(ts: string | null | undefined): number {
-    if (!ts) return 0;
-    const ms = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : `${ts}Z`);
-    return Number.isFinite(ms) ? ms : 0;
-}
-
-/** The market_values fields read back before a price is overwritten. */
-interface PriorPrice {
-    market_avg: number | null;
-    currency: string | null;
-    source: string | null;
-    last_updated: string | null;
-}
+// utcMs, chunkByLength, PriorPrice and the change-point rule (priceChangePoints)
+// live in lib/tcgplayerPrices.ts, shared with the TCGplayer cron so the two write
+// price history by one rule.
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Split ids into chunks bounded by TOTAL CHARACTER LENGTH, not by count.
- *
- * PostgREST puts `.in()` values in the query STRING, so the limit that actually
- * bites is URL length, and id length varies wildly by game: a Pokemon id is ~8
- * chars ("xy7-27") but an MTG id is a 41-char UUID
- * ("mtg-fbdaa29b-85ff-4a06-b27e-fcdbdfd4a3fe").
- *
- * A flat chunk of 500 is therefore safe for four games and broken for the fifth.
- * Measured 2026-08-30: 500 MTG ids build a 20,499-char list and the request dies
- * with `TypeError: fetch failed` — not a PostgREST error, a transport failure —
- * while the same 500 for Pokemon (4,609 chars) and Lorcana (6,489) succeed. That
- * is why this is length-based: any count-based cap is a guess about the longest
- * id some future catalog might use.
- */
-function chunkByLength(ids: string[], maxChars = 6_000, maxCount = 500): string[][] {
-    const out: string[][] = [];
-    let cur: string[] = [];
-    let len = 0;
-    for (const id of ids) {
-        // +1 for the comma separator between values.
-        if (cur.length && (len + id.length + 1 > maxChars || cur.length >= maxCount)) {
-            out.push(cur); cur = []; len = 0;
-        }
-        cur.push(id); len += id.length + 1;
-    }
-    if (cur.length) out.push(cur);
-    return out;
-}
 
 /**
  * Serializes every outbound PriceCharting call onto a shared `interval`-spaced
@@ -389,6 +361,8 @@ export async function GET(request: NextRequest) {
     // Raw_NM rows written from loose-price, and chart points written because the
     // price moved.
     let rawRows = 0, snapshotPoints = 0;
+    // Mapped cards whose Raw_NM row was left to the TCGplayer cron.
+    let rawLeftToTcgplayer = 0;
     // Filled while parsing the CSV, written to pricecharting_console_coverage.
     const consoleStats = new Map<string, { cards: number; release: string | null }>();
     const consoleOfCard = new Map<string, string>();
@@ -609,25 +583,11 @@ export async function GET(request: NextRequest) {
                 // keeps them, so the vendor price is not what the card shows (the
                 // price-snapshots cron charts those from the card mapper).
                 const recordChange = (cardId: string, condition: string, newUsd: number, old: PriorPrice | undefined, oldSource: string) => {
-                    if (old?.source === 'cardstreet' || old?.source === 'admin') return;
-                    const newThb = Math.max(1, Math.round(newUsd * THB_PER_USD));
-                    const oldAvg = old?.market_avg == null ? null : Number(old.market_avg);
-                    const oldThb = oldAvg == null || !(oldAvg > 0) ? null
-                        : Math.max(1, Math.round(old?.currency === 'USD' ? oldAvg * THB_PER_USD : oldAvg));
-                    if (oldThb === newThb) return;
-                    const base = { subject_id: cardId, language: cardLangByCard.get(cardId) || 'en', condition, is_sealed: false };
-                    snapshotRows.push({ ...base, market_thb: newThb, market_native: newUsd, currency: 'USD', source: 'pricecharting', captured_on: capturedOn });
-                    if (oldThb != null && oldAvg != null) {
-                        const setOn = old?.last_updated ? new Date(utcMs(old.last_updated)).toISOString().slice(0, 10) : yesterday;
-                        snapshotRows.push({
-                            ...base,
-                            market_thb: oldThb,
-                            market_native: old?.currency === 'USD' ? oldAvg : null,
-                            currency: old?.currency === 'USD' ? 'USD' : 'THB',
-                            source: oldSource,
-                            captured_on: setOn < capturedOn ? setOn : yesterday,
-                        });
-                    }
+                    snapshotRows.push(...priceChangePoints({
+                        cardId, cardLanguage: cardLangByCard.get(cardId) || 'en', condition,
+                        newUsd, newSource: 'pricecharting', old, oldSource,
+                        capturedOn, yesterday, thbPerUsd: THB_PER_USD,
+                    }));
                 };
                 for (const m of maps) {
                     // Stamp EVERY row the page hands us, before any skip decision.
@@ -656,6 +616,14 @@ export async function GET(request: NextRequest) {
                     // The ungraded headline price (Raw_NM), from loose-price.
                     if (priced.loose == null) continue;
                     const existing = rawByKey.get(`${m.card_id}|${lang}`);
+                    // TCGplayer prices this card's ungraded copy and did so
+                    // recently: leave the row alone. Writing loose-price over it
+                    // is the fault that cron exists to stop (a plain One Piece
+                    // card carrying its alternate art's sales).
+                    if (existing && isOwnedByTcgplayer(existing.source_links, utcMs(existing.last_updated), nowMs)) {
+                        rawLeftToTcgplayer++;
+                        continue;
+                    }
                     // Every key spelled out on every row: supabase-js upserts a batch
                     // with the union of its rows' keys and NULLs the missing ones.
                     rawRowsPage.push({
@@ -671,9 +639,7 @@ export async function GET(request: NextRequest) {
                     // that started under JustTCG carries on seamlessly. /api/price-history
                     // forward-fills the days in between. The old value keeps the label of
                     // the vendor that wrote it.
-                    const oldLinks = JSON.stringify(existing?.source_links ?? '');
-                    const oldSource = oldLinks.includes('justtcg.com') ? 'justtcg' : oldLinks.includes('pricecharting') ? 'pricecharting' : 'catalog';
-                    recordChange(m.card_id, 'Market', priced.loose, existing, oldSource);
+                    recordChange(m.card_id, 'Market', priced.loose, existing, vendorOfLinks(existing?.source_links));
                 }
 
                 for (let i = 0; i < rows.length; i += UPSERT_BATCH) {
@@ -878,6 +844,9 @@ export async function GET(request: NextRequest) {
         gradedCards, gradedRows, sealedUpdated,
         // Ungraded prices: rows written from loose-price, chart points written.
         rawRows, snapshotPoints,
+        // Raw_NM rows not written because TCGplayer priced them in the last three
+        // days (English One Piece). Falling to 0 means that cron has stopped.
+        rawLeftToTcgplayer,
         // PriceCharting sets written to pricecharting_console_coverage (0 when an
         // earlier run today already did this game).
         coverageConsoles,

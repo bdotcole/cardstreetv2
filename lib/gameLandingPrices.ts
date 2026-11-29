@@ -94,6 +94,10 @@ export interface LandingPriceOptions {
      * had 24 of 125 prices more than double the real one, two of them in its
      * top eight ("I'll Make the Call" at $119 for a $0.35 card). EB-05 at 30
      * days had 6 of 70 off, none in its top eight; OP-17 at 93 days had none.
+     *
+     * English One Piece has been priced from TCGplayer since that day
+     * (lib/tcgplayerPrices.ts), which ends the fault for the English list. The
+     * wait stays for the Japanese list: Japanese prints have no second source.
      */
     settleDays?: number;
 }
