@@ -1,5 +1,6 @@
 import { expectedCronAuth } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
+import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 // Vercel cron (daily — see vercel.json) records one portfolio_snapshots row per user
@@ -10,14 +11,22 @@ import { createAdminClient } from '@/lib/supabase/admin';
 // insert failed and the table never grew past its Feb test seed. A plain append is
 // correct here: /api/portfolio/history downsamples to one value per day bucket, so
 // duplicate same-day rows are harmless.
+//
+// Every read here is paged. Until 2026-12-02 the collections select had no range,
+// so PostgREST returned its first 1,000 rows of 2,151: 331 of the 852 collectors
+// holding cards got a daily point and 519 never had one, flat since the table
+// passed 1,000 collections in August. The per-collector item select had the same
+// cap (one collector holds over 2,000 rows).
+//
+// It sums the price stored on each Vault row, which refresh-collection-snapshots
+// brings up to the live catalog 20 minutes earlier; before that job existed the
+// line moved only when cards were added or removed.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-// One sequential query per collector: at a few thousand collectors this ran past
-// the default function limit and, because the insert came last, lost the whole
-// day. Now it inserts as it goes and stops cleanly at the time budget.
 export const maxDuration = 300;
 const TIME_BUDGET_MS = 250_000;
 const INSERT_BATCH = 200;
+const PAGE = 1000;
 
 interface SnapshotRow {
     user_id: string;
@@ -34,27 +43,66 @@ export async function GET(request: NextRequest) {
 
     try {
         const admin = createAdminClient();
+        const started = Date.now();
 
-        // Portfolio collections, grouped by owner.
-        const { data: collections, error: colErr } = await admin
-            .from('collections')
-            .select('id, user_id')
-            .eq('include_in_portfolio', true);
-        if (colErr) throw colErr;
+        // Portfolio collection -> owner. Keyset on id, a page at a time.
+        const ownerByCollection = new Map<string, string>();
+        for (let cursor: string | null = null; ;) {
+            let query = admin
+                .from('collections')
+                .select('id, user_id')
+                .eq('include_in_portfolio', true)
+                .order('id', { ascending: true })
+                .limit(PAGE);
+            if (cursor) query = query.gt('id', cursor);
+            const { data, error } = await query;
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+            for (const c of data) ownerByCollection.set(c.id, c.user_id);
+            cursor = data[data.length - 1].id;
+            if (data.length < PAGE) break;
+        }
 
-        const collectionsByUser = new Map<string, string[]>();
-        for (const c of collections || []) {
-            const list = collectionsByUser.get(c.user_id) ?? [];
-            list.push(c.id);
-            collectionsByUser.set(c.user_id, list);
+        // One walk over every Vault row, summed per owner in memory. A query per
+        // collector was about 2,000 sequential round trips and ran into the time
+        // budget; this is a couple of dozen.
+        const totals = new Map<string, { value: number; items: number }>();
+        let truncated = false;
+        for (let cursor: string | null = null; ;) {
+            if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; break; }
+            let query = admin
+                .from('collection_items')
+                .select('id, collection_id, quantity, card_data->marketPrice')
+                .order('id', { ascending: true })
+                .limit(PAGE);
+            if (cursor) query = query.gt('id', cursor);
+            const { data, error } = await query;
+            if (error) throw error;
+            if (!data || data.length === 0) break;
+            for (const it of data as Array<{ id: string; collection_id: string; quantity?: number; marketPrice?: unknown }>) {
+                const owner = ownerByCollection.get(it.collection_id);
+                if (!owner) continue; // not a portfolio collection
+                const price = Number(it.marketPrice) || 0;
+                const qty = it.quantity || 1;
+                const t = totals.get(owner) ?? { value: 0, items: 0 };
+                t.value += price * qty;
+                t.items += qty;
+                totals.set(owner, t);
+            }
+            cursor = (data[data.length - 1] as { id: string }).id;
+            if (data.length < PAGE) break;
+        }
+
+        // A half-read table would record every collector short of their real value,
+        // which plots as a one-day cliff. Record nothing and let tomorrow's run stand.
+        if (truncated) {
+            Sentry.captureMessage('portfolio-snapshots stopped at its time budget; no snapshot recorded', { level: 'warning' });
+            return NextResponse.json({ success: false, truncated: true, snapshotsCreated: 0 }, { status: 500 });
         }
 
         const timestamp = new Date().toISOString();
-        const started = Date.now();
-        let rows: SnapshotRow[] = [];
         let inserted = 0;
-        let errors = 0;
-        let truncated = false;
+        let rows: SnapshotRow[] = [];
         const flush = async () => {
             if (rows.length === 0) return;
             const { error: insertErr } = await admin.from('portfolio_snapshots').insert(rows);
@@ -63,51 +111,31 @@ export async function GET(request: NextRequest) {
             rows = [];
         };
 
-        // Aggregate per user so each item query stays well under the 1k-row default cap
-        // (a single global select would silently truncate on large collections).
-        for (const [userId, collectionIds] of collectionsByUser) {
-            if (Date.now() - started > TIME_BUDGET_MS) { truncated = true; break; }
-            const { data: items, error: itemsErr } = await admin
-                .from('collection_items')
-                .select('quantity, card_data->marketPrice')
-                .in('collection_id', collectionIds);
-            if (itemsErr) {
-                errors++;
-                continue;
-            }
-
-            let totalValue = 0;
-            let itemCount = 0;
-            for (const it of items ?? []) {
-                const price = Number((it as { marketPrice?: unknown }).marketPrice) || 0;
-                const qty = (it as { quantity?: number }).quantity || 1;
-                totalValue += price * qty;
-                itemCount += qty;
-            }
-
+        for (const [userId, t] of totals) {
             // Only record users who actually hold something — an empty portfolio
             // collection has no honest value to plot.
-            if (itemCount > 0) {
-                rows.push({
-                    user_id: userId,
-                    total_market_value: Math.round(totalValue * 100) / 100,
-                    item_count: itemCount,
-                    timestamp,
-                });
-                if (rows.length >= INSERT_BATCH) await flush();
-            }
+            if (t.items <= 0) continue;
+            rows.push({
+                user_id: userId,
+                total_market_value: Math.round(t.value * 100) / 100,
+                item_count: t.items,
+                timestamp,
+            });
+            if (rows.length >= INSERT_BATCH) await flush();
         }
         await flush();
 
         return NextResponse.json({
             success: true,
             snapshotsCreated: inserted,
-            errors,
-            truncated,
+            collections: ownerByCollection.size,
+            truncated: false,
             timestamp,
+            tookMs: Date.now() - started,
         });
     } catch (error: any) {
         console.error('Portfolio snapshot cron error:', error);
+        Sentry.captureException(error instanceof Error ? error : new Error(String(error?.message || error)));
         return NextResponse.json(
             { error: error.message || 'Failed to create snapshots' },
             { status: 500 }

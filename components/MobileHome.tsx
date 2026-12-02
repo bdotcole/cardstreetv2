@@ -24,6 +24,7 @@ import CardDetails from '@/components/CardDetails';
 import CartDrawer from '@/components/CartDrawer';
 import AuthModal from '@/components/AuthModal';
 import AuthLinkErrorNotice from '@/components/AuthLinkErrorNotice';
+import SwitchToDesktopStrip from '@/components/SwitchToDesktopStrip';
 import GetAppPrompt from '@/components/GetAppPrompt';
 import { captureAcquisitionParams, maybeRecordAcquisition } from '@/lib/social/acquisitionClient';
 import SignupTracker from '@/components/SignupTracker';
@@ -2724,6 +2725,8 @@ export default function HomePage() {
                 <div className="absolute bottom-[-10%] right-[-20%] w-[200px] h-[200px] bg-brand-red/10 rounded-full blur-[80px] pointer-events-none"></div>
 
                 <main className="flex-1 flex flex-col z-10 w-full h-full relative overflow-hidden">
+                    {/* A computer that chose "Switch to mobile site" gets its way back. */}
+                    <SwitchToDesktopStrip />
                     {/* Header */}
                     <header
                         className="w-full px-6 py-3 flex justify-between items-center z-50 shrink-0 bg-brand-darker border-b border-white/5"
@@ -2902,6 +2905,7 @@ export default function HomePage() {
                         )}
                         {activeTab === 'vault' && (
                             <Vault
+                                currentUserId={user && user.provider !== 'guest' ? user.id : null}
                                 repriceCardId={repriceCardId}
                                 onBulkListCards={handleBulkListCards}
                                 customCollections={customCollections}

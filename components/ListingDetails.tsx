@@ -3,6 +3,8 @@ import Image from 'next/image';
 import { Card } from '../types';
 import ReportModal from './ReportModal';
 import PriceHistoryChart from './PriceHistoryChart';
+import CardMarketContext from './CardMarketContext';
+import ListingPhotoSourceMark from './ListingPhotoSourceMark';
 import { CURRENCY_SYMBOLS, THAI_SETS } from '@/constants';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import ShippingNote from '@/components/ShippingNote';
@@ -291,6 +293,10 @@ const ListingDetails: React.FC<ListingDetailsProps> = ({
                             )}
                         </div>
                     )}
+                    {/* Shown only when the seller shot the photo in the app. */}
+                    <div className="flex justify-center">
+                        <ListingPhotoSourceMark listingId={listing.id} hasPhoto={!!listing.image_front_url} className="mb-4" />
+                    </div>
                 </div>
 
                 <div className="px-6 space-y-6">
@@ -404,6 +410,12 @@ const ListingDetails: React.FC<ListingDetailsProps> = ({
                             isThai={isThai}
                             panelClassName="bg-[#1e293b]/50 rounded-2xl border border-white/5 p-4"
                             chartClassName="h-44"
+                        />
+                        <CardMarketContext
+                            cardId={card.id}
+                            hidden={!!card.isSealed}
+                            panelClassName="bg-[#1e293b]/50 rounded-2xl border border-white/5 p-4"
+                            formatPrice={formatMarketPrice}
                         />
                     </div>
                 </div>

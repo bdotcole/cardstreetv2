@@ -4,6 +4,7 @@ import Image from 'next/image';
 import SellerAvatar from './SellerAvatar';
 import { Card } from '../types';
 import PriceHistoryChart from './PriceHistoryChart';
+import CardMarketContext from './CardMarketContext';
 import { THAI_SETS, CURRENCY_SYMBOLS } from '@/constants';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import { getSellerTrust } from '@/lib/sellerTrust';
@@ -252,6 +253,10 @@ const CardDetails: React.FC<CardDetailsProps> = ({
             panelClassName="bg-slate-800/50 rounded-2xl border border-white/5 p-4"
             chartClassName="h-44"
           />
+
+          {/* What the card has sold for here, and whether the price above is
+              from those sales or an estimate from another print. */}
+          <CardMarketContext cardId={card.id} hidden={!!card.isSealed} formatPrice={formatPrice} />
 
           {!isVaultView ? (
             <>

@@ -335,6 +335,19 @@
         "noUnlisted": "No unlisted assets available",
         "selectAsset": "Select an Asset from your Vault",
         "searchCards": "Search your cards...",
+        "searchListings": "Search your listings...",
+        "listingSort": {
+            "listed_desc": "Newest listed",
+            "listed_asc": "Oldest listed",
+            "ask_desc": "Price: high to low",
+            "ask_asc": "Price: low to high",
+            "name_asc": "Name (A-Z)",
+            "over_market": "Most above market"
+        },
+        "listingsShown": "Showing {shown} of {total} listings",
+        "listingsTotal": "{total} listings",
+        "noListingMatches": "No listing matches that search",
+        "clearSearch": "Clear search",
         "collectionEmpty": "Collection is Empty",
         "noMatches": "No matches found",
         "currentlyListed": "Currently Listed on Market",
@@ -607,6 +620,8 @@
         "signOut": "Sign out",
         "editProfile": "Edit profile",
         "switchToMobile": "Switch to mobile site",
+        "switchToDesktop": "Switch to desktop site",
+        "mobileViewNote": "You are on the mobile site.",
         "marketplaceTitle": "Marketplace",
         "liveListings": "Live listings from sellers across Thailand",
         "resultsFor": "Results for",
@@ -971,6 +986,19 @@
         "hint": "At least 6 characters, with a lowercase letter, an uppercase letter, and a number.",
         "error": "Password must be at least 6 characters and include a lowercase letter, an uppercase letter, and a number.",
         "mismatch": "Passwords do not match."
+    },
+    "marketContext": {
+        "recentSalesTitle": "Recent sales on Cardstreet",
+        "noSalesYet": "No sales of this card on Cardstreet yet.",
+        "fromOneSale": "The market price comes from 1 Cardstreet sale.",
+        "fromSales": "The market price comes from {count} Cardstreet sales.",
+        "fromSalesUnknown": "The market price comes from Cardstreet sales.",
+        "estimateEn": "The market price is an estimate from the English print's price.",
+        "estimateJa": "The market price is an estimate from the Japanese print's price.",
+        "estimate": "The market price is an estimate.",
+        "lowestOther": "Lowest other listing",
+        "noOtherListings": "No other shop lists this card",
+        "lastSold": "Last sold on Cardstreet"
     },
     "priceHistory": {
         "title": "Price Over Time",
@@ -1962,7 +1990,18 @@
         "quantityHint": "Creates one listing per copy, so each can sell separately.",
         "unsupportedFormat": "That photo format can't be used. Choose a JPEG or PNG, or take the photo with the camera.",
         "processingFailed": "Couldn't prepare that photo. Please try again.",
-        "cameraFailed": "Couldn't open the camera. Allow Cardstreet to use the camera in your phone's settings, then try again."
+        "cameraFailed": "Couldn't open the camera. Allow Cardstreet to use the camera in your phone's settings, then try again.",
+        "readFailed": "The photo was taken but couldn't be attached. Try again, or upload a photo instead.",
+        "pickFailed": "Couldn't open your photos. Please try again.",
+        "upload": "Upload a photo",
+        "sourceCamera": "Taken in the app",
+        "sourceUpload": "Uploaded",
+        "howHint": "Shoot the card here, or upload a photo or scan of it. A photo shot here is marked \"Taken in the app\" for buyers.",
+        "howHintComputer": "Upload a photo or scan of the actual card.",
+        "liveShotRule": "Until you have {sales} delivered sales, a card at ฿{price} or more needs a photo taken here with the camera.",
+        "liveShotNeedsPhone": "Until you have {sales} delivered sales, a card at ฿{price} or more needs a photo taken with the camera. Open Cardstreet on your phone to list this card.",
+        "copyRefused": "This picture is already on Cardstreet: it matches the catalog image or another shop's photo. Use a photo or scan of your own card.",
+        "takenInAppNote": "The seller shot this photo in Cardstreet."
     },
     "shipping": {
         "note": "Shipping included · Flash Express · 1-3 days",

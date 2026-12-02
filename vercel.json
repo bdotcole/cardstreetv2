@@ -8,7 +8,15 @@
     "crons": [
         {
             "path": "/api/cron/portfolio-snapshots",
-            "schedule": "0 0 * * *"
+            "schedule": "45 4 * * *"
+        },
+        {
+            "path": "/api/cron/refresh-collection-snapshots",
+            "schedule": "25 4 * * *"
+        },
+        {
+            "path": "/api/cron/hash-listing-photos",
+            "schedule": "10 5 * * *"
         },
         {
             "path": "/api/cron/mirror-images",

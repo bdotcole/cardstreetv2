@@ -197,8 +197,9 @@ export async function middleware(request: NextRequest) {
         return adminGuard(request)
     }
 
-    // ?view=desktop / ?view=mobile pins the experience via cookie. This is the
-    // only mobile→desktop escape hatch for now, since the mobile UI is frozen.
+    // ?view=desktop / ?view=mobile pins the experience via cookie. The desktop
+    // footer and account menu link ?view=mobile; components/SwitchToDesktopStrip
+    // links ?view=desktop from the mobile shell on a computer.
     const viewParam = request.nextUrl.searchParams.get('view')
     if (viewParam === 'mobile' || viewParam === 'desktop') {
         const url = request.nextUrl.clone()

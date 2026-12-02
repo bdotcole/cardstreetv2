@@ -7,7 +7,15 @@ import { useTranslation } from '@/lib/hooks/useTranslation';
 import { usePremium } from '@/lib/hooks/usePremium';
 import { minListingPriceThb } from '@/lib/pricingFloors';
 import { clampRecommendation, evaluatePrice, isUsableMarketValue } from '@/lib/listingPriceGuidance';
-import { PHOTOS_REQUIRED_FROM_THB, catalogArtAllowed } from '@/lib/listingPhotoPolicy';
+import * as Sentry from '@sentry/nextjs';
+import {
+  LIVE_SHOT_REQUIRED_FROM_THB,
+  PHOTOS_REQUIRED_FROM_THB,
+  UPLOADS_UNLOCK_AT_DELIVERED_SALES,
+  catalogArtAllowed,
+  uploadAllowed,
+  type ListingPhotoSource,
+} from '@/lib/listingPhotoPolicy';
 import { UnsupportedPhotoError, normalizeListingPhoto } from '@/lib/listingPhoto';
 import { marketplaceService } from '@/services/marketplaceService';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
@@ -22,6 +30,49 @@ import { AUCTION_DURATION_HOURS, thbToSatang } from '@/lib/auctionRules';
 // Shown once per device the first time the listing form opens, so a new seller
 // understands the fees and that they pay Flash for shipping at pickup.
 const SELLER_INFO_ACK_KEY = 'cs_seller_info_ack_v1';
+
+// The test middleware.ts:isDesktopClient applies. A computer has no camera this
+// form can drive, so there its photo tile opens the file picker.
+const PHONE_UA_RE = /Android|iPhone|iPod|iPad|Mobile|Mobi/i;
+
+type PhotoStage = 'capture' | 'read' | 'pick' | 'prepare';
+
+// Photo failures were only console.warn'ed, so two sellers could report "the
+// photo I take does not attach" (2026-11-08, 2026-12-02) with nothing on our
+// side to look at. Every failure now says which step broke and on what.
+function reportPhotoFailure(stage: PhotoStage, error: unknown, extra: Record<string, unknown> = {}) {
+  try {
+    Sentry.captureException(error instanceof Error ? error : new Error(String((error as any)?.message ?? error ?? 'photo failure')), {
+      level: 'warning',
+      tags: {
+        area: 'listing-photo',
+        stage,
+        platform: Capacitor.isNativePlatform() ? Capacitor.getPlatform() : 'web',
+      },
+      extra,
+    });
+  } catch {
+    /* reporting must never break the form */
+  }
+}
+
+/** 'copy' only on the server's explicit refusal; any fault of ours keeps the photo. */
+async function checkPhotoIsOwn(cardId: string, side: 'front' | 'back', url: string, source: ListingPhotoSource): Promise<'ok' | 'copy'> {
+  try {
+    const res = await fetch('/api/listings/photo-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cardId, side, url, source }),
+    });
+    if (res.status === 409) {
+      const out = await res.json().catch(() => ({}));
+      if (out?.code === 'PHOTO_COPY') return 'copy';
+    }
+    return 'ok';
+  } catch {
+    return 'ok';
+  }
+}
 
 interface ListingFormProps {
   card: Card;
@@ -97,6 +148,27 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
   // takes a couple of seconds through WASM). The tile shows a spinner and the
   // submit button waits, so the form can never be sent with half a photo.
   const [photoBusy, setPhotoBusy] = useState<'front' | 'back' | null>(null);
+  // How each photo arrived: shot here, or picked as a file. Recorded with the
+  // photo, and a live shot shows buyers a "Taken in the app" mark.
+  const [frontSource, setFrontSource] = useState<ListingPhotoSource | null>(null);
+  const [backSource, setBackSource] = useState<ListingPhotoSource | null>(null);
+  // The seller's delivered sales, for the live-shot rule
+  // (lib/listingPhotoPolicy.ts:uploadAllowed). Until it loads, and if it fails
+  // to, the seller reads as having no record: the stricter side, and it only
+  // matters for a card priced at LIVE_SHOT_REQUIRED_FROM_THB or more.
+  const [deliveredSales, setDeliveredSales] = useState(0);
+  React.useEffect(() => {
+    let cancelled = false;
+    fetch('/api/listings/photo-rules')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((out) => { if (!cancelled && out && typeof out.deliveredSales === 'number') setDeliveredSales(out.deliveredSales); })
+      .catch(() => { /* stays 0 */ });
+    return () => { cancelled = true; };
+  }, []);
+  const [isComputer, setIsComputer] = useState(false);
+  React.useEffect(() => {
+    setIsComputer(!Capacitor.isNativePlatform() && !PHONE_UA_RE.test(navigator.userAgent || ''));
+  }, []);
 
   // First-listing explainer: open it on mount unless this device already
   // acknowledged it. SSR-safe (localStorage read deferred to an effect).
@@ -174,7 +246,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
   // the very blob that will be uploaded, so what the seller sees is what the
   // buyer gets: a HEIC that the phone could show but no buyer's browser could
   // render is what put broken back photos on two listings (2026-11-07).
-  const acceptPhoto = async (side: 'front' | 'back', raw: Blob) => {
+  const acceptPhoto = async (side: 'front' | 'back', raw: Blob, source: ListingPhotoSource) => {
     setPhotoBusy(side);
     setError(null);
     try {
@@ -187,51 +259,102 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       if (side === 'front') {
         setFrontImageBlob(jpeg);
         setFrontImagePreview(replacePreview);
+        setFrontSource(source);
       } else {
         setBackImageBlob(jpeg);
         setBackImagePreview(replacePreview);
+        setBackSource(source);
       }
     } catch (e) {
       console.warn('[ListingForm] Photo could not be prepared:', e);
+      reportPhotoFailure('prepare', e, { source, type: raw.type || 'unknown', bytes: raw.size, unsupported: e instanceof UnsupportedPhotoError });
       setError(t(e instanceof UnsupportedPhotoError ? 'listingPhotos.unsupportedFormat' : 'listingPhotos.processingFailed'));
     } finally {
       setPhotoBusy(null);
     }
   };
 
+  // May a file stand in for a live shot at the price typed so far? An auction's
+  // final price is unknown, so one reads as expensive.
+  const canUpload = uploadAllowed(isAuction ? Infinity : parseFloat(price), deliveredSales);
+  const liveShotRuleText = (key: 'listingPhotos.liveShotRule' | 'listingPhotos.liveShotNeedsPhone') =>
+    t(key)
+      .replace('{sales}', String(UPLOADS_UNLOCK_AT_DELIVERED_SALES))
+      .replace('{price}', LIVE_SHOT_REQUIRED_FROM_THB.toLocaleString());
+
+  const openFilePicker = (side: 'front' | 'back') => {
+    if (side === 'front') frontFileInputRef.current?.click();
+    else backFileInputRef.current?.click();
+  };
+
+  // Reads the picture the camera plugin handed back. Its own step, with its own
+  // message: until 2026-12 a shot that was taken but could not be read either
+  // vanished without a word (no webPath) or told the seller to "allow the
+  // camera", which they had just used.
+  const readCaptured = async (side: 'front' | 'back', image: { webPath?: string; format?: string }, source: ListingPhotoSource) => {
+    try {
+      if (!image.webPath) throw new Error('camera returned no file path');
+      const response = await fetch(image.webPath);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('camera returned an empty file');
+      await acceptPhoto(side, blob, source);
+    } catch (e) {
+      console.warn('[ListingForm] Captured photo could not be read:', e);
+      reportPhotoFailure('read', e, { source, format: image.format || 'unknown', hasPath: !!image.webPath });
+      setError(t('listingPhotos.readFailed'));
+    }
+  };
+
   const takePhoto = async (side: 'front' | 'back') => {
     if (photoBusy) return;
+    // A computer's picker is an upload, and is recorded as one.
+    if (isComputer) {
+      if (!canUpload) { setError(liveShotRuleText('listingPhotos.liveShotNeedsPhone')); return; }
+      openFilePicker(side);
+      return;
+    }
+    let image: { webPath?: string; format?: string };
     try {
-      const image = await Camera.getPhoto({
+      image = await Camera.getPhoto({
         quality: 80,
         allowEditing: false,
         resultType: CameraResultType.Uri,
-        source: CameraSource.Camera // Force camera
+        source: CameraSource.Camera // the camera, never the gallery: this is the live shot
       });
-
-      if (image.webPath) {
-        const response = await fetch(image.webPath);
-        const blob = await response.blob();
-        await acceptPhoto(side, blob);
-      }
     } catch (e: any) {
       // A seller who backs out of the camera has changed their mind; opening a
       // picker on top of that was never wanted anywhere.
       if (/cancel/i.test(String(e?.message ?? e ?? ''))) return;
-      if (Capacitor.isNativePlatform()) {
-        // The gallery is deliberately not an option in the app: a live shot is
-        // the proof that the seller holds the card (see lib/listingPhotoPolicy.ts).
-        // Until 2026-11-08 a camera failure fell through to the hidden file input
-        // and quietly opened the gallery, undoing that rule.
-        console.warn('[ListingForm] Camera failed:', e);
-        setError(t('listingPhotos.cameraFailed'));
-        return;
-      }
-      // A browser has no camera plugin, so the file picker is the only way to
-      // attach a photo on the desktop site.
-      if (side === 'front') frontFileInputRef.current?.click();
-      if (side === 'back') backFileInputRef.current?.click();
+      console.warn('[ListingForm] Camera failed:', e);
+      reportPhotoFailure('capture', e);
+      setError(t('listingPhotos.cameraFailed'));
+      return;
     }
+    await readCaptured(side, image, 'camera');
+  };
+
+  // The second way in: a file (a flatbed scan, a photo taken earlier). Refused
+  // only where the live-shot rule applies.
+  const uploadPhoto = async (side: 'front' | 'back') => {
+    if (photoBusy) return;
+    if (!canUpload) { setError(liveShotRuleText('listingPhotos.liveShotRule')); return; }
+    if (!Capacitor.isNativePlatform()) { openFilePicker(side); return; }
+    let image: { webPath?: string; format?: string };
+    try {
+      image = await Camera.getPhoto({
+        quality: 90,
+        allowEditing: false,
+        resultType: CameraResultType.Uri,
+        source: CameraSource.Photos,
+      });
+    } catch (e: any) {
+      if (/cancel/i.test(String(e?.message ?? e ?? ''))) return;
+      console.warn('[ListingForm] Photo picker failed:', e);
+      reportPhotoFailure('pick', e);
+      setError(t('listingPhotos.pickFailed'));
+      return;
+    }
+    await readCaptured(side, image, 'upload');
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
@@ -240,7 +363,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
     // (after a format error the seller may retry with the same file).
     e.target.value = '';
     if (!file) return;
-    void acceptPhoto(side, file);
+    void acceptPhoto(side, file, 'upload');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -263,7 +386,13 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       setError(t('listingPhotos.photosRequired'));
       return;
     }
-    
+    // The live-shot rule, against the price being submitted: a file can be
+    // attached while the price box is empty or low, and the price raised after.
+    if (!useCatalogArt && !canUpload && ((frontImageBlob && frontSource === 'upload') || (backImageBlob && backSource === 'upload'))) {
+      setError(liveShotRuleText(isComputer ? 'listingPhotos.liveShotNeedsPhone' : 'listingPhotos.liveShotRule'));
+      return;
+    }
+
     // A price far above market takes a second, deliberate tap. Not a modal:
     // the seller may have a good reason (a graded card the catalog undervalues,
     // a print the market row does not distinguish), so this must be a speed
@@ -312,6 +441,25 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
 
         if (backError) throw new Error("Failed to upload back image: " + backError.message);
         back_url = supabase.storage.from('listing-images').getPublicUrl(backData.path).data.publicUrl;
+      }
+
+      // Each photo is checked against the catalog image and every other shop's
+      // photo of this card before anything is listed, and its source recorded
+      // (POST /api/listings/photo-check). A copy stops here; its files are
+      // removed so a refused picture does not sit in the bucket.
+      const uploaded: Array<{ side: 'front' | 'back'; url: string; source: ListingPhotoSource }> = [];
+      if (front_url) uploaded.push({ side: 'front', url: front_url, source: frontSource ?? 'upload' });
+      if (back_url) uploaded.push({ side: 'back', url: back_url, source: backSource ?? 'upload' });
+      if (uploaded.length) {
+        const verdicts = await Promise.all(uploaded.map((u) => checkPhotoIsOwn(card.id, u.side, u.url, u.source)));
+        if (verdicts.includes('copy')) {
+          const marker = '/storage/v1/object/public/listing-images/';
+          const paths = uploaded
+            .map((u) => (u.url.includes(marker) ? decodeURIComponent(u.url.split(marker)[1]) : ''))
+            .filter(Boolean);
+          if (paths.length) await supabase.storage.from('listing-images').remove(paths).catch(() => undefined);
+          throw new Error(t('listingPhotos.copyRefused'));
+        }
       }
 
       if (isAuction) {
@@ -385,9 +533,9 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
     >
       <SellerInfoModal isOpen={showSellerInfo} onClose={dismissSellerInfo} />
       {/* A tap on the dimmed margin closes an untouched form. Once a photo
-          has been taken it does nothing: the margin is 16px wide on a phone,
-          a stray thumb closed the form, and photos are camera-only, so both
-          had to be shot again (2026-11 audit). The X still closes. */}
+          has been attached it does nothing: the margin is 16px wide on a phone,
+          a stray thumb closed the form, and both photos had to be shot again
+          (2026-11 audit). The X still closes. */}
       <div
         className="absolute inset-0 bg-black/80 backdrop-blur-sm"
         onClick={() => { if (!frontImageBlob && !backImageBlob && !isSubmitting) onClose(); }}
@@ -755,17 +903,34 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
                     ) : frontImagePreview ? (
                       <>
                         <img src={frontImagePreview} className="w-full h-full object-cover" />
+                        {frontSource && (
+                          <span className="absolute left-1.5 bottom-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            {t(frontSource === 'camera' ? 'listingPhotos.sourceCamera' : 'listingPhotos.sourceUpload')}
+                          </span>
+                        )}
                         <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <i className="fa-solid fa-camera text-white text-xl"></i>
+                          <i className={`fa-solid ${isComputer ? 'fa-arrow-up-from-bracket' : 'fa-camera'} text-white text-xl`}></i>
                         </div>
                       </>
                     ) : (
                       <div className="text-center p-2">
-                        <i className="fa-solid fa-camera text-slate-400 text-2xl mb-2 group-hover:text-brand-cyan transition-colors"></i>
+                        <i className={`fa-solid ${isComputer ? 'fa-arrow-up-from-bracket' : 'fa-camera'} text-slate-400 text-2xl mb-2 group-hover:text-brand-cyan transition-colors`}></i>
                         <p className="text-[10px] text-slate-300 font-bold uppercase tracking-widest">{isSealed ? (isThai ? 'รูปสินค้า' : 'Product') : (isThai ? 'ด้านหน้า' : 'Front')}</p>
                       </div>
                     )}
                   </div>
+                  {/* The tile shoots; this picks a file. A computer's tile is
+                      already the picker, and the live-shot rule hides it. */}
+                  {!isComputer && canUpload && (
+                    <button
+                      type="button"
+                      onClick={() => uploadPhoto('front')}
+                      disabled={photoBusy !== null}
+                      className="mt-2 w-full text-center text-[11px] font-bold text-slate-400 hover:text-white disabled:opacity-40 transition-colors"
+                    >
+                      <i className="fa-solid fa-arrow-up-from-bracket mr-1.5"></i>{t('listingPhotos.upload')}
+                    </button>
+                  )}
                 </div>
 
                 {/* Back Photo */}
@@ -786,19 +951,44 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
                     ) : backImagePreview ? (
                       <>
                         <img src={backImagePreview} className="w-full h-full object-cover" />
+                        {backSource && (
+                          <span className="absolute left-1.5 bottom-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                            {t(backSource === 'camera' ? 'listingPhotos.sourceCamera' : 'listingPhotos.sourceUpload')}
+                          </span>
+                        )}
                         <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <i className="fa-solid fa-camera text-white text-xl"></i>
+                          <i className={`fa-solid ${isComputer ? 'fa-arrow-up-from-bracket' : 'fa-camera'} text-white text-xl`}></i>
                         </div>
                       </>
                     ) : (
                       <div className="text-center p-2">
-                        <i className="fa-solid fa-camera text-slate-400 text-2xl mb-2 group-hover:text-brand-cyan transition-colors"></i>
+                        <i className={`fa-solid ${isComputer ? 'fa-arrow-up-from-bracket' : 'fa-camera'} text-slate-400 text-2xl mb-2 group-hover:text-brand-cyan transition-colors`}></i>
                         <p className="text-[10px] text-slate-300 font-bold uppercase tracking-widest">{isSealed ? (isThai ? 'มุมอื่น (ไม่บังคับ)' : 'Optional') : (isThai ? 'ด้านหลัง' : 'Back')}</p>
                       </div>
                     )}
                   </div>
+                  {!isComputer && canUpload && (
+                    <button
+                      type="button"
+                      onClick={() => uploadPhoto('back')}
+                      disabled={photoBusy !== null}
+                      className="mt-2 w-full text-center text-[11px] font-bold text-slate-400 hover:text-white disabled:opacity-40 transition-colors"
+                    >
+                      <i className="fa-solid fa-arrow-up-from-bracket mr-1.5"></i>{t('listingPhotos.upload')}
+                    </button>
+                  )}
                 </div>
               </div>
+              )}
+
+              {/* How a photo may arrive, in one line; the live-shot rule in
+                  its place when it applies to this seller and this price. */}
+              {!useCatalogArt && (
+                <p className="mt-2 text-[11px] leading-snug text-slate-500">
+                  {!canUpload
+                    ? liveShotRuleText(isComputer ? 'listingPhotos.liveShotNeedsPhone' : 'listingPhotos.liveShotRule')
+                    : t(isComputer ? 'listingPhotos.howHintComputer' : 'listingPhotos.howHint')}
+                </p>
               )}
             </div>
 

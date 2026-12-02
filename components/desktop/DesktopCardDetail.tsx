@@ -21,6 +21,8 @@ import { useToast } from '@/lib/contexts/ToastContext';
 import AuthModal from '@/components/AuthModal';
 import OfferModal from '@/components/OfferModal';
 import PriceHistoryChart from '@/components/PriceHistoryChart';
+import CardMarketContext from '@/components/CardMarketContext';
+import ListingPhotoSourceMark from '@/components/ListingPhotoSourceMark';
 import { minOrderNote, minOrderShortfall } from '@/lib/minOrder';
 
 // OBO best-offer is dark-launched behind this flag; nothing renders when off.
@@ -611,6 +613,16 @@ export default function DesktopCardDetail({
                         titleClassName={`${microLabel} mb-4`}
                     />
 
+                    {/* What the card has sold for on Cardstreet, and whether the
+                        market price is from those sales or an estimate. */}
+                    <CardMarketContext
+                        cardId={card.id}
+                        hidden={!!card.isSealed}
+                        panelClassName={`${PHONE_FULL_ROW} order-4 mt-4 rounded-2xl bg-white/5 border border-white/10 p-5 max-w-xl`}
+                        titleClassName={`${microLabel} mb-2`}
+                        formatPrice={formatTHB}
+                    />
+
                     {/* ─── Listings ─── The id is the phone buy bar's "see all"
                         target; scroll-mt clears the sticky header. */}
                     <div id="listings" className={`${PHONE_FULL_ROW} order-5 scroll-mt-24 flex flex-wrap items-center justify-between gap-3 mt-10 mb-4`}>
@@ -1076,6 +1088,8 @@ export default function DesktopCardDetail({
                                     {' · '}
                                     {conditionBadgeLabel(photoListing)}
                                 </p>
+                                {/* Shown only when the seller shot the photo in the app. */}
+                                <ListingPhotoSourceMark listingId={photoListing.id} hasPhoto className="mt-2" />
                             </div>
                             <button
                                 onClick={() => setPhotoListing(null)}

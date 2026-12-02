@@ -73,6 +73,8 @@ export interface UserCollectionItem {
   listingPrice?: number;
   /** 'draft' = created before Stripe onboarding finished; goes live on completion. */
   listingStatus?: 'active' | 'draft' | 'paused';
+  /** When the matched listing row was created: what "newest listed" sorts on (addedAt is when the card entered the Vault). */
+  listedAt?: string;
   /** The seller has this copy in a timed auction: running, or sold and awaiting the winner's payment (the copy moves to the buyer's collection at payment, like a marketplace sale). */
   inAuction?: boolean;
   auctionId?: string;

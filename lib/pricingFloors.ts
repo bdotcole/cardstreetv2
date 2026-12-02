@@ -18,6 +18,15 @@
  *   - supabase/functions/daily-market-update/index.ts (the legacy Thai sold-listings
  *     average, which runs as a separately-deployed edge function)
  * Change the floor here and in both of those together.
+ *
+ * ONE EXCEPTION from 2026-12-02, once migration 20261202_thai_price_rule_three_sales.sql
+ * has run: apply_thai_price_rule (Thai singles with an English twin, which is most of
+ * the Thai catalog) no longer uses the price floor. "No ordinary seller can list that
+ * low" stopped being true: only the listing form enforces the 20-baht minimum, and four
+ * ordinary sellers had 157 active listings under it and four sales since October. That
+ * function now leaves a sale out by WHO SOLD (a staff account), and needs three sales
+ * before any of them price a card, which is what stops one cheap sale pinning a price.
+ * recompute_internal_price and recompute_thai_sealed_price still filter on the floor.
  */
 
 /** Minimum asking price for an ordinary seller. */

@@ -164,9 +164,12 @@ export async function recordInternalSales(
     if (isSealed) {
       await supabase.rpc('recompute_thai_sealed_price', { p_sealed_id: cardId });
     } else if (language === 'th' && condition === 'Raw_NM') {
-      // Thai singles follow the founder's rule (apply_thai_price_rule, migration
-      // 20260907): 60% of the confident English twin, overridden by realized sales
-      // (one sale at or above base, or the average of three or more below it).
+      // Thai singles follow the founder's rule (apply_thai_price_rule): 60% of
+      // the confident English twin until the card has three sales here, then the
+      // average of its most recent ten. Until migration
+      // 20261202_thai_price_rule_three_sales.sql runs, the database still holds
+      // the 2026-09-07 version (one sale at or above the formula takes over at
+      // once, three are needed below it, and sales under ฿20 never count).
       // The rule writes nothing for a card with no qualifying twin; only then does
       // the generic first-sale recompute apply.
       const { data, error } = await supabase.rpc('apply_thai_price_rule', { p_card_id: cardId });

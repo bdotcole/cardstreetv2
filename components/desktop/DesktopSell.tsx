@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -28,6 +28,15 @@ import { Card } from '@/types';
 import { useDesktopCart } from '@/components/desktop/DesktopCartContext';
 import { formatTHB } from '@/components/desktop/DesktopMarketplace';
 import { groupSiblingListings, listingUnits, MAX_LISTING_UNITS } from '@/lib/listingSiblings';
+import { useSearchResolution } from '@/lib/hooks/useSearchResolution';
+import { cardMatchesQuery, prepareCardKeys, prepareQueryKeys } from '@/lib/search/clientMatch';
+import { priceSourceText, useCardMarketContext } from '@/components/CardMarketContext';
+import { saleConditionLabel } from '@/lib/marketContext';
+
+// Order of "Your listings". 'over_market' puts the asking prices furthest above
+// the market price first: the rows a repricing pass is looking for.
+type ListingSort = 'listed_desc' | 'listed_asc' | 'ask_desc' | 'ask_asc' | 'name_asc' | 'over_market';
+const LISTING_SORTS: ListingSort[] = ['listed_desc', 'listed_asc', 'ask_desc', 'ask_asc', 'name_asc', 'over_market'];
 
 interface StripeStatus {
     connected: boolean;
@@ -78,6 +87,47 @@ export default function DesktopSell() {
     const [editingUnitsId, setEditingUnitsId] = useState<string | null>(null);
     const [unitsDraft, setUnitsDraft] = useState(1);
     const [savingUnits, setSavingUnits] = useState(false);
+
+    // Find one listing among hundreds, and order them. The list used to come
+    // in load order with no way to search it; a shop with 328 listings scrolled.
+    const [listingQuery, setListingQuery] = useState('');
+    const [listingSort, setListingSort] = useState<ListingSort>('listed_desc');
+    const listingCardKeys = useMemo(
+        () => myListings.map((l) => prepareCardKeys(l.card_data as Card)),
+        [myListings],
+    );
+    const deferredListingQuery = useDeferredValue(listingQuery);
+    const listingQueryKeys = useMemo(() => prepareQueryKeys(deferredListingQuery), [deferredListingQuery]);
+    const listingResolution = useSearchResolution(listingQuery);
+    const visibleListings = useMemo(() => {
+        const filtered = listingQueryKeys.key
+            ? myListings.filter((_, i) => cardMatchesQuery(listingCardKeys[i], listingQueryKeys, listingResolution))
+            : myListings.slice();
+        const listedTime = (l: MarketplaceListing) => new Date(l.created_at || 0).getTime() || 0;
+        const overMarket = (l: MarketplaceListing) => {
+            const market = Number(l.card_data?.marketPrice) || 0;
+            return market > 0 ? l.price / market : -1;
+        };
+        return filtered.sort((a, b) => {
+            switch (listingSort) {
+                case 'name_asc': return String(a.card_data?.name || '').localeCompare(String(b.card_data?.name || ''));
+                case 'ask_desc': return b.price - a.price;
+                case 'ask_asc': return a.price - b.price;
+                case 'over_market': return overMarket(b) - overMarket(a);
+                case 'listed_asc': return listedTime(a) - listedTime(b);
+                case 'listed_desc':
+                default: return listedTime(b) - listedTime(a);
+            }
+        });
+    }, [myListings, listingCardKeys, listingQueryKeys, listingResolution, listingSort]);
+
+    // Live figures for the listing whose price is being edited: the catalog's
+    // price now, the cheapest listing from another shop, and the last sale.
+    const editingListing = editingPriceId ? myListings.find((l) => l.id === editingPriceId) ?? null : null;
+    const repriceContext = useCardMarketContext(editingListing?.card_id, {
+        excludeSeller: user?.id ?? null,
+        enabled: !!editingListing && !editingListing.card_data?.isSealed,
+    });
 
     // Bookkeeping for cancelListing, which takes a line off the list before
     // its cancel has landed. A refetch that read the table before that write
@@ -556,11 +606,48 @@ export default function DesktopSell() {
                 <p className="text-slate-500 text-sm">{t('desktop.sell.noListings')}</p>
             ) : (
                 <div className="space-y-2">
-                    {myListings.map((listing) => (
+                    <div className="flex flex-wrap items-center gap-3 mb-3">
+                        <div className="relative flex-1 min-w-[14rem] max-w-md">
+                            <i className="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+                            <input
+                                type="search"
+                                value={listingQuery}
+                                onChange={(e) => setListingQuery(e.target.value)}
+                                placeholder={t('vault.searchListings')}
+                                aria-label={t('vault.searchListings')}
+                                className="w-full bg-brand-darker border border-white/10 focus:border-brand-cyan/50 rounded-lg pl-9 pr-3 py-2 text-white text-sm outline-none transition-colors placeholder:text-slate-500"
+                            />
+                        </div>
+                        <select
+                            value={listingSort}
+                            onChange={(e) => setListingSort(e.target.value as ListingSort)}
+                            aria-label={t('vault.sortBy')}
+                            className="bg-brand-darker border border-white/10 focus:border-brand-cyan/50 rounded-lg px-3 py-2 text-slate-200 text-sm font-bold outline-none"
+                        >
+                            {LISTING_SORTS.map((id) => (
+                                <option key={id} value={id}>{t(`vault.listingSort.${id}`)}</option>
+                            ))}
+                        </select>
+                        {listingQuery && (
+                            <span className="text-xs text-slate-500 tabular-nums">
+                                {t('vault.listingsShown').replace('{shown}', String(visibleListings.length)).replace('{total}', String(myListings.length))}
+                            </span>
+                        )}
+                    </div>
+                    {visibleListings.length === 0 && (
+                        <p className="text-slate-500 text-sm py-6">
+                            {t('vault.noListingMatches')}{' '}
+                            <button onClick={() => setListingQuery('')} className="text-brand-cyan font-bold hover:underline">
+                                {t('vault.clearSearch')}
+                            </button>
+                        </p>
+                    )}
+                    {visibleListings.map((listing) => (
                         <div
                             key={listing.id}
-                            className="flex items-center justify-between gap-4 bg-slate-800/40 border border-white/5 rounded-xl px-4 py-3"
+                            className="bg-slate-800/40 border border-white/5 rounded-xl px-4 py-3"
                         >
+                          <div className="flex items-center justify-between gap-4">
                             <div className="flex items-center gap-3 min-w-0">
                                 <span className="w-10 h-14 rounded-md bg-brand-darker overflow-hidden shrink-0 border border-white/10">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -696,6 +783,43 @@ export default function DesktopSell() {
                                     </>
                                 )}
                             </div>
+                          </div>
+                          {/* Beside the price being edited: what the catalog says
+                              now, the cheapest other shop and the last sale. */}
+                          {editingPriceId === listing.id && repriceContext && !listing.is_graded && (
+                              <div className="mt-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-xs text-slate-400">
+                                  {repriceContext.marketThb > 0 && (
+                                      <button
+                                          onClick={() => setPriceDraft(String(Math.max(1, Math.round(repriceContext.marketThb))))}
+                                          className="hover:text-white transition-colors"
+                                      >
+                                          {t('vault.useMarket')}: <span className="font-black text-brand-cyan">{formatTHB(repriceContext.marketThb)}</span>
+                                      </button>
+                                  )}
+                                  {repriceContext.lowestListing ? (
+                                      <button
+                                          onClick={() => setPriceDraft(String(repriceContext.lowestListing!.priceThb))}
+                                          className="hover:text-white transition-colors"
+                                      >
+                                          {t('marketContext.lowestOther')}: <span className="font-black text-white">{formatTHB(repriceContext.lowestListing.priceThb)}</span>
+                                          <span className="text-slate-500"> · {repriceContext.lowestListing.condition}</span>
+                                      </button>
+                                  ) : (
+                                      <span>{t('marketContext.noOtherListings')}</span>
+                                  )}
+                                  {repriceContext.recentSales[0] && (
+                                      <span>
+                                          {t('marketContext.lastSold')}: <span className="font-black text-white">{formatTHB(repriceContext.recentSales[0].priceThb)}</span>
+                                          <span className="text-slate-500">
+                                              {' '}· {saleConditionLabel(repriceContext.recentSales[0].condition)} · {new Date(repriceContext.recentSales[0].soldAt).toLocaleDateString(isThai ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short' })}
+                                          </span>
+                                      </span>
+                                  )}
+                                  {priceSourceText(t, repriceContext.priceSource) && (
+                                      <span className="basis-full text-right text-slate-500">{priceSourceText(t, repriceContext.priceSource)}</span>
+                                  )}
+                              </div>
+                          )}
                         </div>
                     ))}
                 </div>

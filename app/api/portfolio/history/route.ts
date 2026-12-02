@@ -11,6 +11,8 @@ interface PortfolioHistoryPoint {
 
 type Interval = 'hour' | 'day' | 'month';
 
+const ITEMS_PAGE = 1000;
+
 // Window start + the granularity we bucket real snapshots into for each range.
 // Snapshots are captured hourly, so a day/month bucket collapses many rows into the
 // last real value we saw in that period — never a fabricated one.
@@ -58,7 +60,28 @@ export async function GET(request: NextRequest) {
         const { startTime, interval } = getRangeConfig(timeRange);
         const now = new Date();
 
-        const [snapshotResult, itemsResult] = await Promise.all([
+        // Current live value. Only the price is needed for the sum — pulling the
+        // whole card_data JSONB blob per row was a large, pointless payload. Paged:
+        // an unranged select stops at 1,000 rows, and a collector with more than
+        // that (one holds over 2,000) read a "now" value short of the real one.
+        const loadCurrentItems = async () => {
+            const rows: any[] = [];
+            for (let from = 0; ; from += ITEMS_PAGE) {
+                const { data, error } = await supabase
+                    .from('collection_items')
+                    .select('quantity, card_data->marketPrice, collections!inner(user_id, include_in_portfolio)')
+                    .eq('collections.user_id', user.id)
+                    .eq('collections.include_in_portfolio', true)
+                    .order('id', { ascending: true })
+                    .range(from, from + ITEMS_PAGE - 1);
+                if (error || !data) break;
+                rows.push(...data);
+                if (data.length < ITEMS_PAGE) break;
+            }
+            return rows;
+        };
+
+        const [snapshotResult, currentItems] = await Promise.all([
             // Real snapshots inside the window, oldest first.
             supabase
                 .from('portfolio_snapshots')
@@ -67,23 +90,16 @@ export async function GET(request: NextRequest) {
                 .gte('timestamp', startTime.toISOString())
                 .lte('timestamp', now.toISOString())
                 .order('timestamp', { ascending: true }),
-
-            // Current live value. Only the price is needed for the sum — pulling the
-            // whole card_data JSONB blob per row was a large, pointless payload.
-            supabase
-                .from('collection_items')
-                .select('quantity, card_data->marketPrice, collections!inner(user_id, include_in_portfolio)')
-                .eq('collections.user_id', user.id)
-                .eq('collections.include_in_portfolio', true),
+            loadCurrentItems(),
         ]);
 
         if (snapshotResult.error) throw snapshotResult.error;
 
-        const currentPortfolioValue = (itemsResult.data || []).reduce((total: number, item: any) => {
+        const currentPortfolioValue = currentItems.reduce((total: number, item: any) => {
             const marketPrice = Number(item?.marketPrice) || 0;
             return total + marketPrice * (item?.quantity || 1);
         }, 0);
-        const currentItemCount = (itemsResult.data || []).reduce(
+        const currentItemCount = currentItems.reduce(
             (total: number, item: any) => total + (Number(item?.quantity) || 1),
             0,
         );

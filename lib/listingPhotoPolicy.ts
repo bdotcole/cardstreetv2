@@ -36,6 +36,22 @@
  * 20261104_graded_listing_photos_required.sql) — until it did, the rule lived
  * in the form alone, and the bulk lister published 18 photo-less Charizards
  * worth ฿357k in one tap (2026-10-21). Change the two together.
+ *
+ * HOW a photo may arrive (2026-12-02; founder reopened the camera-only rule).
+ * Until then a phone could only shoot with the camera, "so the photo proves the
+ * seller holds the card", while a computer took any image file: the rule bound
+ * honest sellers on phones and nobody with a laptop, and a seller whose camera
+ * shot would not attach had nowhere to go. Now, on every device:
+ *   - a seller may shoot the card or upload a file (a flatbed scan, a saved photo);
+ *   - how each photo arrived is recorded, and a live shot carries a "Taken in
+ *     the app" mark buyers can see, so the live shot still earns something;
+ *   - a file that copies the catalog image or another shop's listing photo is
+ *     refused (lib/listingPhotoPrint.ts, POST /api/listings/photo-check);
+ *   - a seller with no record listing an expensive card must still shoot it
+ *     live (`uploadAllowed` below). That is the case the old rule was for, and
+ *     it now holds on a computer too, where it never did.
+ * "camera" is what the form reports, not something a server can verify. The mark
+ * is a signal, not a guarantee; the copy check does not depend on it.
  */
 
 import { CardCondition } from '@/types';
@@ -61,6 +77,36 @@ export function catalogArtAllowed(
     if (price >= PHOTOS_REQUIRED_FROM_THB) return false;
     if (condition === CardCondition.Sealed) return false;
     return condition === CardCondition.NM;
+}
+
+/** How a listing photo reached us: shot in the listing form, or picked as a file. */
+export type ListingPhotoSource = 'camera' | 'upload';
+
+/**
+ * A seller with fewer delivered sales than this is "without a record" for the
+ * live-shot rule. Both numbers are the founder's to set; these are the defaults
+ * proposed on 2026-12-02.
+ */
+export const UPLOADS_UNLOCK_AT_DELIVERED_SALES = 3;
+
+/** From this asking price upward, a seller without a record must shoot live. */
+export const LIVE_SHOT_REQUIRED_FROM_THB = 3000;
+
+/**
+ * May this seller attach an uploaded file (rather than a live shot) to a listing
+ * at this price? Always, unless they have no record AND the card is expensive:
+ * a day-old account listing a ฿220,000 Charizard with pictures saved from the
+ * internet is the fraud the photo rule exists for (2026-10-21).
+ *
+ * `price` may be NaN while the seller has not typed one; that reads as allowed,
+ * and the form asks again at submit with the real number. An auction's final
+ * price is unknown, so the form passes Infinity for one.
+ */
+export function uploadAllowed(price: number | null | undefined, deliveredSales: number | null | undefined): boolean {
+    const sales = typeof deliveredSales === 'number' && Number.isFinite(deliveredSales) ? deliveredSales : 0;
+    if (sales >= UPLOADS_UNLOCK_AT_DELIVERED_SALES) return true;
+    if (typeof price !== 'number' || Number.isNaN(price)) return true;
+    return price < LIVE_SHOT_REQUIRED_FROM_THB;
 }
 
 /**

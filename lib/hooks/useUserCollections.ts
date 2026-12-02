@@ -120,16 +120,33 @@ export function useUserCollections(): UseUserCollectionsReturn {
             // 'auctions' beta can read the table (RLS), so everyone else simply
             // gets no rows; a failure here degrades to "no auctions" rather than
             // taking the whole Vault down with it.
+            // Paged like the items above: a shop with more than 1,000 live rows
+            // (each copy is a row) otherwise loses the newest ones from its
+            // Listings view, with nothing to say they are missing.
+            const fetchAllListings = async (): Promise<{ data: any[] | null; error: any }> => {
+                const all: any[] = [];
+                for (let from = 0; ; from += 1000) {
+                    const { data, error } = await supabase
+                        .from('listings')
+                        .select('*')
+                        .eq('seller_id', user.id)
+                        .in('status', ['active', 'draft', 'paused'])
+                        // Oldest first: the group rule below keys on the oldest row,
+                        // like marketplaceService.ownListingIdsForCard. The id breaks
+                        // ties so two pages never disagree on the order.
+                        .order('created_at', { ascending: true })
+                        .order('id', { ascending: true })
+                        .range(from, from + 999);
+                    if (error) return { data: null, error };
+                    all.push(...(data || []));
+                    if (!data || data.length < 1000) break;
+                }
+                return { data: all, error: null };
+            };
+
             const [itemsData, listingsResult, auctionsResult] = await Promise.all([
                 fetchAllItems(),
-                supabase
-                    .from('listings')
-                    .select('*')
-                    .eq('seller_id', user.id)
-                    .in('status', ['active', 'draft', 'paused'])
-                    // Oldest first: the group rule below keys on the oldest row,
-                    // like marketplaceService.ownListingIdsForCard.
-                    .order('created_at', { ascending: true }),
+                fetchAllListings(),
                 supabase
                     .from('auctions')
                     .select('id, card_id, condition, status, ends_at, order:orders!auctions_order_id_fkey(status)')
@@ -237,6 +254,7 @@ export function useUserCollections(): UseUserCollectionsReturn {
                             isListing: !!matchedListing,
                             listingPrice: matchedListing ? parseFloat(matchedListing.price) : undefined,
                             listingStatus: matchedListing ? matchedListing.status : undefined,
+                            listedAt: matchedListing ? matchedListing.created_at : undefined,
                             listedUnits: listedGroup?.units,
                             listedGroupKey: listedGroup?.key,
                             inAuction: !!matchedAuction,

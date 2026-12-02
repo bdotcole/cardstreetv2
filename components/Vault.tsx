@@ -22,6 +22,8 @@ import { cardMatchesQuery, prepareCardKeys, prepareQueryKeys } from '@/lib/searc
 import Image from 'next/image';
 import { getThumbnailUrl, getPreviewUrl, shouldSkipNextOptimization } from '@/lib/imageUtils';
 import { WishlistShareButton } from './wishlist/WishlistShareSheet';
+import { priceSourceText, useCardMarketContext } from './CardMarketContext';
+import { saleConditionLabel } from '@/lib/marketContext';
 import { isGiftSeason } from '@/lib/wishlistShare';
 
 // recharts is ~100KB. Defer until the chart actually renders.
@@ -71,10 +73,19 @@ interface VaultProps {
     rows: BulkListRow[],
     opts: { condition: CardCondition; useCatalogArt: boolean },
   ) => Promise<void>;
+  /**
+   * The signed-in seller. The reprice editor leaves their own shop out of
+   * "lowest other listing"; without it that line is not shown.
+   */
+  currentUserId?: string | null;
 }
 
 type VaultView = 'folders' | 'wishlist' | 'listings' | 'collections' | 'master-game' | 'master' | 'sets' | 'set-detail';
 type SortOption = 'date_desc' | 'date_asc' | 'price_desc' | 'price_asc' | 'name_asc';
+// Order of a seller's own listings. 'over_market' puts the asking prices furthest
+// above the market price first: the rows a repricing pass is looking for.
+type ListingSortOption = 'listed_desc' | 'listed_asc' | 'ask_desc' | 'ask_asc' | 'name_asc' | 'over_market';
+const LISTING_SORTS: ListingSortOption[] = ['listed_desc', 'listed_asc', 'ask_desc', 'ask_asc', 'name_asc', 'over_market'];
 
 const Vault: React.FC<VaultProps> = ({
   customCollections,
@@ -96,7 +107,8 @@ const Vault: React.FC<VaultProps> = ({
   exchangeRate,
   onRemoveFromCollection,
   repriceCardId,
-  onBulkListCards
+  onBulkListCards,
+  currentUserId = null
 }) => {
   const { t, isThai } = useTranslation();
   const { showToast } = useToast();
@@ -249,6 +261,11 @@ const Vault: React.FC<VaultProps> = ({
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement>(null);
 
+  // Listings view: find one listing among hundreds, and order them. A seller
+  // with 328 listings had only the order they were loaded in and a long scroll.
+  const [listingSearchQuery, setListingSearchQuery] = useState('');
+  const [listingSort, setListingSort] = useState<ListingSortOption>('listed_desc');
+
   // Hardware back inside the Vault. The page shell owns the single Capacitor
   // backButton listener and dispatches a cancelable 'vault-back' event while
   // this tab is active. Consume it (preventDefault) when there is an overlay
@@ -395,6 +412,51 @@ const Vault: React.FC<VaultProps> = ({
       }
     });
   }, [allVaultItems, vaultCardKeys, searchQueryKeys, searchResolution, sortOption]);
+
+  // The same search the collection view uses, over the seller's own listings.
+  const listingCardKeys = useMemo(
+    () => myVaultListings.map(({ card }) => prepareCardKeys(card)),
+    [myVaultListings],
+  );
+  const deferredListingQuery = useDeferredValue(listingSearchQuery);
+  const listingQueryKeys = useMemo(() => prepareQueryKeys(deferredListingQuery), [deferredListingQuery]);
+  const listingResolution = useSearchResolution(listingSearchQuery);
+
+  const visibleListings = useMemo(() => {
+    const filtered = listingQueryKeys.key
+      ? myVaultListings.filter((_, i) => cardMatchesQuery(listingCardKeys[i], listingQueryKeys, listingResolution))
+      : myVaultListings.slice();
+    const listedTime = (e: { item: UserCollectionItem }) => new Date(e.item.listedAt || e.item.addedAt).getTime() || 0;
+    const ask = (e: { item: UserCollectionItem }) => e.item.listingPrice ?? 0;
+    // Asking price over market price; a card with no market price has nothing to
+    // be above, so it sorts last.
+    const overMarket = (e: { item: UserCollectionItem; card: Card }) =>
+      e.card.marketPrice > 0 ? ask(e) / e.card.marketPrice : -1;
+    return filtered.sort((a, b) => {
+      switch (listingSort) {
+        case 'name_asc': return a.card.name.localeCompare(b.card.name);
+        case 'ask_desc': return ask(b) - ask(a);
+        case 'ask_asc': return ask(a) - ask(b);
+        case 'over_market': return overMarket(b) - overMarket(a);
+        case 'listed_asc': return listedTime(a) - listedTime(b);
+        case 'listed_desc':
+        default: return listedTime(b) - listedTime(a);
+      }
+    });
+  }, [myVaultListings, listingCardKeys, listingQueryKeys, listingResolution, listingSort]);
+
+  // Live figures for the card whose price editor is open. The price stored on
+  // the Vault row is as old as the last nightly refresh (and was as old as the
+  // day the card was added until 2026-12); a seller setting a price gets the
+  // catalog's current number, the cheapest other listing and what it sold for.
+  const editingListing = useMemo(
+    () => (editingPriceItemId ? myVaultListings.find(({ item }) => item.id === editingPriceItemId) ?? null : null),
+    [editingPriceItemId, myVaultListings],
+  );
+  const repriceContext = useCardMarketContext(editingListing?.card.id, {
+    excludeSeller: currentUserId,
+    enabled: !!editingListing && !editingListing.card.isSealed,
+  });
 
   // Land a reprice nudge on the actual control. Declared here, AFTER
   // allVaultItems, because the dependency array is evaluated during render —
@@ -760,7 +822,56 @@ const Vault: React.FC<VaultProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {myVaultListings.map(({ colId, item, card }) => (
+          {/* Search and sort. The count says how much of the shop is showing,
+              so a filtered list never reads as "the rest are gone". */}
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <div className="relative group flex-1 min-w-0">
+                <i className="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 group-focus-within:text-brand-cyan transition-colors"></i>
+                <input
+                  type="search"
+                  enterKeyHint="search"
+                  placeholder={t('vault.searchListings')}
+                  aria-label={t('vault.searchListings')}
+                  className="w-full h-12 pl-10 pr-4 bg-slate-800 border border-white/10 rounded-xl focus:border-brand-cyan outline-none text-sm font-medium text-white placeholder:text-slate-500 transition-all shadow-inner"
+                  value={listingSearchQuery}
+                  onChange={(e) => setListingSearchQuery(e.target.value)}
+                />
+              </div>
+              <div className="relative shrink-0">
+                <i className="fa-solid fa-arrow-up-wide-short absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs pointer-events-none"></i>
+                <select
+                  value={listingSort}
+                  onChange={(e) => setListingSort(e.target.value as ListingSortOption)}
+                  aria-label={t('vault.sortBy')}
+                  className="h-12 max-w-[9.5rem] pl-8 pr-2 bg-slate-800 border border-white/10 rounded-xl text-[11px] font-bold text-slate-200 outline-none focus:border-brand-cyan"
+                >
+                  {LISTING_SORTS.map((id) => (
+                    <option key={id} value={id}>{t(`vault.listingSort.${id}`)}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="px-1 text-[10px] font-bold text-slate-500 tabular-nums">
+              {listingSearchQuery
+                ? t('vault.listingsShown').replace('{shown}', String(visibleListings.length)).replace('{total}', String(myVaultListings.length))
+                : t('vault.listingsTotal').replace('{total}', String(myVaultListings.length))}
+            </p>
+          </div>
+
+          {visibleListings.length === 0 && (
+            <div className="text-center py-14 glass rounded-[2rem] border-dashed border-white/5">
+              <p className="text-xs font-bold text-slate-500">{t('vault.noListingMatches')}</p>
+              <button
+                onClick={() => setListingSearchQuery('')}
+                className="mt-3 text-[11px] font-black text-brand-cyan"
+              >
+                {t('vault.clearSearch')}
+              </button>
+            </div>
+          )}
+
+          {visibleListings.map(({ colId, item, card }) => (
             <div key={item.id} className="glass p-5 rounded-[2rem] border-white/5 space-y-4">
               <div className="flex gap-4 items-center">
                 <div className="w-16 aspect-[3/4] glass rounded-xl overflow-hidden p-1 flex-shrink-0 relative">
@@ -805,17 +916,57 @@ const Vault: React.FC<VaultProps> = ({
               </div>
               {editingPriceItemId === item.id ? (
                 <div className="pt-2 space-y-2">
-                  <div className="flex items-center justify-between px-1">
-                    <p className="text-[9px] text-slate-500 font-black uppercase tracking-widest">{t('vault.newAskPrice')}</p>
-                    {card.marketPrice > 0 && (
-                      <button
-                        onClick={() => setPriceDraft(String(Math.round(card.marketPrice)))}
-                        className="text-[9px] text-brand-cyan font-black uppercase tracking-widest"
-                      >
-                        {t('vault.useMarket')}: ฿{Math.round(card.marketPrice).toLocaleString()}
-                      </button>
-                    )}
-                  </div>
+                  {(() => {
+                    // The catalog's price now, once it has loaded; the Vault
+                    // row's stored price until then (or if the lookup fails).
+                    const live = editingListing?.item.id === item.id ? repriceContext : null;
+                    const marketNow = live ? live.marketThb : card.marketPrice;
+                    const sourceLine = live ? priceSourceText(t, live.priceSource) : null;
+                    const lastSale = live?.recentSales[0] ?? null;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-3 px-1">
+                          <p className="text-[9px] text-slate-500 font-black uppercase tracking-widest">{t('vault.newAskPrice')}</p>
+                          {marketNow > 0 && (
+                            <button
+                              onClick={() => setPriceDraft(String(Math.max(1, Math.round(marketNow))))}
+                              className="text-[9px] text-brand-cyan font-black uppercase tracking-widest"
+                            >
+                              {t('vault.useMarket')}: ฿{Math.round(marketNow).toLocaleString()}
+                            </button>
+                          )}
+                        </div>
+                        {live && !item.isGraded && (
+                          <div className="px-1 space-y-1 text-[11px] leading-snug text-slate-400">
+                            {sourceLine && <p className="text-slate-500">{sourceLine}</p>}
+                            {currentUserId && (
+                              live.lowestListing ? (
+                                <button
+                                  onClick={() => setPriceDraft(String(live.lowestListing!.priceThb))}
+                                  className="block text-left"
+                                >
+                                  {t('marketContext.lowestOther')}:{' '}
+                                  <span className="font-black text-white">฿{Math.round(live.lowestListing.priceThb).toLocaleString()}</span>
+                                  <span className="text-slate-500"> · {live.lowestListing.condition}</span>
+                                </button>
+                              ) : (
+                                <p>{t('marketContext.noOtherListings')}</p>
+                              )
+                            )}
+                            {lastSale && (
+                              <p>
+                                {t('marketContext.lastSold')}:{' '}
+                                <span className="font-black text-white">฿{Math.round(lastSale.priceThb).toLocaleString()}</span>
+                                <span className="text-slate-500">
+                                  {' '}· {saleConditionLabel(lastSale.condition)} · {new Date(lastSale.soldAt).toLocaleDateString(isThai ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short' })}
+                                </span>
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                   <div className="flex gap-2">
                     <div className="relative flex-1 min-w-0">
                       <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-sm font-black">฿</span>
