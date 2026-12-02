@@ -256,7 +256,9 @@ const CardDetails: React.FC<CardDetailsProps> = ({
 
           {/* What the card has sold for here, and whether the price above is
               from those sales or an estimate from another print. */}
-          <CardMarketContext cardId={card.id} hidden={!!card.isSealed} formatPrice={formatPrice} />
+          {/* A sale is money that changed hands: the plain conversion, never the
+              Thai-set estimate haircut in formatPrice (it showed a ฿200 sale as ฿110). */}
+          <CardMarketContext cardId={card.id} hidden={!!card.isSealed} formatPrice={formatGradedPrice} />
 
           {!isVaultView ? (
             <>

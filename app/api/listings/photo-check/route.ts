@@ -68,6 +68,20 @@ export async function POST(request: NextRequest) {
             return refuse(user.id, cardId, side, url, 'listing', 0);
         }
 
+        // A URL that is already the photo of another shop's listing is that shop's
+        // file, whether or not it has been fingerprinted yet. Without this, the
+        // first caller to name a photo was recorded as its owner: the real owner's
+        // next upload of the same file was then refused as a copy, and the photo
+        // could carry a "Taken in the app" mark it never earned. The form only
+        // ever sends a file it has just uploaded, which is on no listing yet.
+        const [asFront, asBack] = await Promise.all([
+            admin.from('listings').select('id').eq('image_front_url', url).neq('seller_id', user.id).limit(1),
+            admin.from('listings').select('id').eq('image_back_url', url).neq('seller_id', user.id).limit(1),
+        ]);
+        if ((asFront.data && asFront.data.length > 0) || (asBack.data && asBack.data.length > 0)) {
+            return refuse(user.id, cardId, side, url, 'listing', 0);
+        }
+
         const image = await fetchOwnStorageImage(url, ['listing-images']);
         if (!image) return NextResponse.json({ ok: true, recorded: false, reason: 'unreadable' });
         const print = await computePhotoPrint(image);

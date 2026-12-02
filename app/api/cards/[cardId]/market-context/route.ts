@@ -56,6 +56,13 @@ export async function GET(request: NextRequest, props: { params: Promise<{ cardI
                 .limit(200),
         ]);
 
+        // supabase-js returns a failed read, it does not throw one. Unchecked, a
+        // failed card or listings read answered 200 "no price, no other listings"
+        // and was cached for a minute: the reprice editor then hid its Market
+        // button and told the seller nobody else was selling the card.
+        const failed = cardRes.error || salesRes.error || listingsRes.error;
+        if (failed) throw new Error(`market-context read failed: ${failed.message}`);
+
         const card = cardRes.data as any;
         const context: MarketContext = { ...empty };
 
@@ -104,15 +111,21 @@ export async function GET(request: NextRequest, props: { params: Promise<{ cardI
     }
 }
 
-/** Of these orders, the ones sold by a staff (admin) account. Fails open to "none". */
+/**
+ * Of these orders, the ones sold by a staff (admin) account. A failed lookup
+ * throws (the route then answers 503): guessing "none" would show a seed sale
+ * at ฿1 as what the card sells for.
+ */
 async function staffSoldOrderIds(admin: ReturnType<typeof createAdminClient>, orderIds: string[]): Promise<Set<string>> {
     const out = new Set<string>();
     const ids = Array.from(new Set(orderIds.filter(Boolean)));
     if (!ids.length) return out;
-    const { data: orders } = await admin.from('orders').select('id, seller_id').in('id', ids);
+    const { data: orders, error: ordersError } = await admin.from('orders').select('id, seller_id').in('id', ids);
+    if (ordersError) throw new Error(`market-context orders read failed: ${ordersError.message}`);
     const sellerIds = Array.from(new Set((orders || []).map((o: any) => o.seller_id).filter(Boolean)));
     if (!sellerIds.length) return out;
-    const { data: staff } = await admin.from('profiles').select('id').in('id', sellerIds).eq('role', 'admin');
+    const { data: staff, error: staffError } = await admin.from('profiles').select('id').in('id', sellerIds).eq('role', 'admin');
+    if (staffError) throw new Error(`market-context staff read failed: ${staffError.message}`);
     const staffIds = new Set((staff || []).map((p: any) => p.id));
     for (const o of orders || []) {
         if (staffIds.has((o as any).seller_id)) out.add((o as any).id);

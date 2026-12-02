@@ -75,6 +75,12 @@ export interface UserCollectionItem {
   listingStatus?: 'active' | 'draft' | 'paused';
   /** When the matched listing row was created: what "newest listed" sorts on (addedAt is when the card entered the Vault). */
   listedAt?: string;
+  /**
+   * The matched listing row is a graded slab. `isGraded` below is the Vault row's
+   * own flag and stays false for a slab listed from an ungraded row, so the
+   * reprice editor reads this one before offering ungraded prices.
+   */
+  listingIsGraded?: boolean;
   /** The seller has this copy in a timed auction: running, or sold and awaiting the winner's payment (the copy moves to the buyer's collection at payment, like a marketplace sale). */
   inAuction?: boolean;
   auctionId?: string;

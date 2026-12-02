@@ -178,6 +178,15 @@ const ListingDetails: React.FC<ListingDetailsProps> = ({
         }
         return `${currencySymbol} ${Math.round(val).toLocaleString()}`;
     };
+    // A recorded sale is money that changed hands: the plain conversion, never
+    // the Thai-set estimate haircut above (it would show a ฿200 sale as ฿110).
+    const formatSoldPrice = (priceThb: number) => {
+        const val = priceThb * exchangeRate;
+        if (currency === 'USD') {
+            return `${currencySymbol} ${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+        return `${currencySymbol} ${Math.round(val).toLocaleString()}`;
+    };
 
     // Slide order is digital, front, back — but front/back only render when
     // their photo exists, so the back photo's index shifts when front is absent.
@@ -415,7 +424,7 @@ const ListingDetails: React.FC<ListingDetailsProps> = ({
                             cardId={card.id}
                             hidden={!!card.isSealed}
                             panelClassName="bg-[#1e293b]/50 rounded-2xl border border-white/5 p-4"
-                            formatPrice={formatMarketPrice}
+                            formatPrice={formatSoldPrice}
                         />
                     </div>
                 </div>

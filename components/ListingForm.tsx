@@ -153,21 +153,27 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
   const [frontSource, setFrontSource] = useState<ListingPhotoSource | null>(null);
   const [backSource, setBackSource] = useState<ListingPhotoSource | null>(null);
   // The seller's delivered sales, for the live-shot rule
-  // (lib/listingPhotoPolicy.ts:uploadAllowed). Until it loads, and if it fails
-  // to, the seller reads as having no record: the stricter side, and it only
-  // matters for a card priced at LIVE_SHOT_REQUIRED_FROM_THB or more.
-  const [deliveredSales, setDeliveredSales] = useState(0);
+  // (lib/listingPhotoPolicy.ts:uploadAllowed). null = not known: still loading,
+  // or the lookup failed. Not known lets the upload through. Reading it as "no
+  // record" told a seller with fifty sales to list from a phone whenever the
+  // lookup failed, and the rule is a signal, not something a server enforces.
+  const [deliveredSales, setDeliveredSales] = useState<number | null>(null);
   React.useEffect(() => {
     let cancelled = false;
     fetch('/api/listings/photo-rules')
       .then((r) => (r.ok ? r.json() : null))
       .then((out) => { if (!cancelled && out && typeof out.deliveredSales === 'number') setDeliveredSales(out.deliveredSales); })
-      .catch(() => { /* stays 0 */ });
+      .catch(() => { /* stays unknown */ });
     return () => { cancelled = true; };
   }, []);
   const [isComputer, setIsComputer] = useState(false);
   React.useEffect(() => {
-    setIsComputer(!Capacitor.isNativePlatform() && !PHONE_UA_RE.test(navigator.userAgent || ''));
+    const ua = navigator.userAgent || '';
+    // An iPad's Safari calls itself a Mac. It has a camera and no mouse: a phone
+    // for this form's purposes, or its seller is told to "list from a phone"
+    // while holding one.
+    const isIpad = /Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+    setIsComputer(!Capacitor.isNativePlatform() && !PHONE_UA_RE.test(ua) && !isIpad);
   }, []);
 
   // First-listing explainer: open it on mount unless this device already
@@ -276,7 +282,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
 
   // May a file stand in for a live shot at the price typed so far? An auction's
   // final price is unknown, so one reads as expensive.
-  const canUpload = uploadAllowed(isAuction ? Infinity : parseFloat(price), deliveredSales);
+  const canUpload = deliveredSales === null || uploadAllowed(isAuction ? Infinity : parseFloat(price), deliveredSales);
   const liveShotRuleText = (key: 'listingPhotos.liveShotRule' | 'listingPhotos.liveShotNeedsPhone') =>
     t(key)
       .replace('{sales}', String(UPLOADS_UNLOCK_AT_DELIVERED_SALES))

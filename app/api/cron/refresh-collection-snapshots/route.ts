@@ -129,5 +129,19 @@ export async function GET(request: NextRequest) {
             extra: summary,
         });
     }
-    return NextResponse.json({ ok: true, ...summary, tookMs: Date.now() - started });
+    // A failed catalog lookup leaves up to 150 rows as they were and a failed
+    // write leaves one: counted, and until now only counted. A run where every
+    // write failed answered ok, and portfolio-snapshots then summed stale prices.
+    if (summary.errors > 0) {
+        Sentry.captureMessage('refresh-collection-snapshots finished with failed lookups or writes', {
+            level: 'warning',
+            extra: summary,
+        });
+    }
+    // Nothing written and something failed is a failed run, and the cron log should say so.
+    const failedOutright = summary.errors > 0 && summary.updated === 0;
+    return NextResponse.json(
+        { ok: summary.errors === 0, ...summary, tookMs: Date.now() - started },
+        { status: failedOutright ? 500 : 200 },
+    );
 }

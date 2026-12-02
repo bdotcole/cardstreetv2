@@ -255,6 +255,7 @@ export function useUserCollections(): UseUserCollectionsReturn {
                             listingPrice: matchedListing ? parseFloat(matchedListing.price) : undefined,
                             listingStatus: matchedListing ? matchedListing.status : undefined,
                             listedAt: matchedListing ? matchedListing.created_at : undefined,
+                            listingIsGraded: matchedListing ? !!matchedListing.is_graded : undefined,
                             listedUnits: listedGroup?.units,
                             listedGroupKey: listedGroup?.key,
                             inAuction: !!matchedAuction,

@@ -30,9 +30,10 @@ export async function GET() {
 
     return NextResponse.json(
         {
-            // On a failed count the form treats the seller as having no record:
-            // the stricter reading, and only for expensive cards.
-            deliveredSales: error ? 0 : count ?? 0,
+            // null = the count failed. The form then lets the upload through: a
+            // seller with fifty sales must not be told to "list from a phone"
+            // because of a fault of ours, and nothing is enforced on this number.
+            deliveredSales: error ? null : count ?? 0,
             unlockAtDeliveredSales: UPLOADS_UNLOCK_AT_DELIVERED_SALES,
             liveShotRequiredFromThb: LIVE_SHOT_REQUIRED_FROM_THB,
         },

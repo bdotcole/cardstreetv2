@@ -79,12 +79,16 @@ export function describePriceSource(row: MarketValueRowLike | null | undefined, 
   const method = String(row.source_prices?.method ?? '').toLowerCase();
 
   if (source === 'cardstreet') {
-    // A row can be owned by Cardstreet and still be a formula: the Thai estimate
-    // scripts stamp some of theirs that way. Only a sale method, or no method at
-    // all (recompute_internal_price), is a price from sales.
-    if (method && !method.includes('sale')) return estimateKind(method);
-    const count = Number(row.internal_sale_count ?? row.source_prices?.sales_considered ?? 0);
-    return { kind: 'sales', saleCount: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0 };
+    // The sale count decides, not the method. recompute_internal_price (a card
+    // with no English twin, priced from its first sale) rewrites the price and
+    // the count and leaves source_prices alone, so the row keeps the method of
+    // the estimate it replaced: on 2026-12-02 three Thai cards read "an estimate
+    // from the Japanese print" over a price that was their own sales. Only a
+    // Cardstreet row with no sales behind it and an estimate's method is one.
+    const raw = Number(row.internal_sale_count ?? row.source_prices?.sales_considered ?? 0);
+    const count = Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+    if (count === 0 && method && !method.includes('sale')) return estimateKind(method);
+    return { kind: 'sales', saleCount: count };
   }
   // A figure staff set by hand is not an estimate of ours to explain.
   if (source === 'admin') return { kind: 'market', saleCount: 0 };

@@ -453,9 +453,13 @@ const Vault: React.FC<VaultProps> = ({
     () => (editingPriceItemId ? myVaultListings.find(({ item }) => item.id === editingPriceItemId) ?? null : null),
     [editingPriceItemId, myVaultListings],
   );
+  // Not for a slab: the figures are the ungraded card's (catalog price, cheapest
+  // ungraded listing), and offering them as a one-tap price for a PSA 10 would
+  // be a wrong number. A slab keeps the editor it had, on the stored price.
+  const editingIsSlab = !!editingListing && (!!editingListing.item.isGraded || !!editingListing.item.listingIsGraded);
   const repriceContext = useCardMarketContext(editingListing?.card.id, {
     excludeSeller: currentUserId,
-    enabled: !!editingListing && !editingListing.card.isSealed,
+    enabled: !!editingListing && !editingListing.card.isSealed && !editingIsSlab,
   });
 
   // Land a reprice nudge on the actual control. Declared here, AFTER
@@ -936,7 +940,7 @@ const Vault: React.FC<VaultProps> = ({
                             </button>
                           )}
                         </div>
-                        {live && !item.isGraded && (
+                        {live && !item.isGraded && !item.listingIsGraded && (
                           <div className="px-1 space-y-1 text-[11px] leading-snug text-slate-400">
                             {sourceLine && <p className="text-slate-500">{sourceLine}</p>}
                             {currentUserId && (

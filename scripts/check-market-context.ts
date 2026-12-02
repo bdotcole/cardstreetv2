@@ -43,6 +43,18 @@ check(
   describePriceSource({ source: 'cardstreet', source_prices: { method: 'th_jp_retail_calibrated_estimate' }, internal_sale_count: 0 }, true),
   { kind: 'estimate_ja', saleCount: 0 },
 );
+// recompute_internal_price rewrites the price and the count and leaves the old
+// estimate's method on the row (M-P-158-th, MA6-143-th, MA6-150-th on 2026-12-02).
+check(
+  'a card priced from its sales keeps the old estimate method: still "from sales"',
+  describePriceSource({ source: 'cardstreet', source_prices: { method: 'th_jp_retail_calibrated_estimate' }, internal_sale_count: 3 }, true),
+  { kind: 'sales', saleCount: 3 },
+);
+check(
+  'the same, with a Japanese ratio estimate left behind',
+  describePriceSource({ source: 'cardstreet', source_prices: { method: 'th_ja_ratio_estimate' }, internal_sale_count: 1 }, true),
+  { kind: 'sales', saleCount: 1 },
+);
 check(
   'legacy jp_0.60x pin set by staff carries no label',
   describePriceSource({ source: 'admin', source_prices: { method: 'jp_0.60x' } }, true),
