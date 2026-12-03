@@ -12,6 +12,7 @@ import { clipQuery } from '@/lib/search/normalize'
 import {
     SELLER_REQUIRED_PROFILE_FIELDS,
     checkSellerProfileComplete,
+    isListingSellerNotReadyDbError,
     PROFILE_INCOMPLETE_TOAST,
     PROFILE_INCOMPLETE_ERROR_CODE,
 } from '@/lib/profileValidation'
@@ -269,6 +270,20 @@ export async function POST(request: NextRequest) {
         if (isListingPhotosDbError(error)) {
             return NextResponse.json(
                 { error: new ListingPhotosRequiredError().message, code: LISTING_PHOTOS_REQUIRED_CODE },
+                { status: 400 },
+            )
+        }
+        // This route inserts with the seller's own session, so the database's
+        // Stripe gate applies to it (trg_block_listing_tampering). The profile
+        // check above answers first in practice; this keeps the same 400 if
+        // the two ever disagree.
+        if (isListingSellerNotReadyDbError(error)) {
+            return NextResponse.json(
+                {
+                    error: PROFILE_INCOMPLETE_TOAST,
+                    code: PROFILE_INCOMPLETE_ERROR_CODE,
+                    missing: ['stripe_account_id', 'stripe_details_submitted'],
+                },
                 { status: 400 },
             )
         }

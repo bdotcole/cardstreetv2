@@ -12,6 +12,7 @@ import {
     SELLER_REQUIRED_PROFILE_FIELDS,
     checkSellerProfileComplete,
     isStripeOnlyIncomplete,
+    isListingSellerNotReadyDbError,
     PROFILE_INCOMPLETE_TOAST,
     PROFILE_INCOMPLETE_ERROR_CODE,
 } from '@/lib/profileValidation';
@@ -612,6 +613,12 @@ export const marketplaceService = {
                     throw new ProfileIncompleteError(completeness.missing);
                 }
                 if (isListingPhotosDbError(error)) throw new ListingPhotosRequiredError();
+                // The database's own Stripe gate (trg_block_listing_tampering)
+                // disagreed with the profile read above. Same outcome as the
+                // pre-check: send the seller to finish payout setup.
+                if (isListingSellerNotReadyDbError(error)) {
+                    throw new ProfileIncompleteError(['stripe_account_id', 'stripe_details_submitted']);
+                }
                 throw error;
             }
             if (!data) throw new Error('Listing insert returned no rows');
@@ -1004,7 +1011,10 @@ export const marketplaceService = {
     },
 
     /**
-     * Cancel an active listing
+     * Cancel a listing that is still the seller's to manage. Scoped to live
+     * rows like every other cancel here: without the filter this reached a
+     * sold listing too, which the database now refuses outright
+     * (LISTING_SOLD_LOCKED, 20261130_listings_client_write_lock.sql).
      */
     async cancelListing(listingId: string): Promise<boolean> {
         const supabase = createClient();
@@ -1012,7 +1022,8 @@ export const marketplaceService = {
             const { error } = await supabase
                 .from('listings')
                 .update({ status: 'cancelled' })
-                .eq('id', listingId);
+                .eq('id', listingId)
+                .in('status', LIVE_LISTING_STATUSES);
 
             if (error) throw error;
             return true;
@@ -1206,7 +1217,16 @@ async function setListingUnits(
             .from('listings')
             .insert(Array.from({ length: desired - current }, () => clone))
             .select('id');
-        if (error) throw isListingPhotosDbError(error) ? new ListingPhotosRequiredError() : error;
+        if (error) {
+            if (isListingPhotosDbError(error)) throw new ListingPhotosRequiredError();
+            // A copy of an on-market row is itself an on-market insert, so the
+            // database's Stripe gate applies (a seller whose payout account was
+            // reset can keep what is listed but not add to it).
+            if (isListingSellerNotReadyDbError(error)) {
+                throw new ProfileIncompleteError(['stripe_account_id', 'stripe_details_submitted']);
+            }
+            throw error;
+        }
         return current + (inserted?.length ?? 0);
     }
 

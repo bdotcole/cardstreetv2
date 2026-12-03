@@ -451,19 +451,16 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
 
       // Each photo is checked against the catalog image and every other shop's
       // photo of this card before anything is listed, and its source recorded
-      // (POST /api/listings/photo-check). A copy stops here; its files are
-      // removed so a refused picture does not sit in the bucket.
+      // (POST /api/listings/photo-check). A copy stops here. Its files stay in
+      // the bucket, on no listing: a seller's session cannot delete from
+      // listing-images (20261130_listings_client_write_lock.sql), which is
+      // what keeps the photos of a sold listing where the order reads them.
       const uploaded: Array<{ side: 'front' | 'back'; url: string; source: ListingPhotoSource }> = [];
       if (front_url) uploaded.push({ side: 'front', url: front_url, source: frontSource ?? 'upload' });
       if (back_url) uploaded.push({ side: 'back', url: back_url, source: backSource ?? 'upload' });
       if (uploaded.length) {
         const verdicts = await Promise.all(uploaded.map((u) => checkPhotoIsOwn(card.id, u.side, u.url, u.source)));
         if (verdicts.includes('copy')) {
-          const marker = '/storage/v1/object/public/listing-images/';
-          const paths = uploaded
-            .map((u) => (u.url.includes(marker) ? decodeURIComponent(u.url.split(marker)[1]) : ''))
-            .filter(Boolean);
-          if (paths.length) await supabase.storage.from('listing-images').remove(paths).catch(() => undefined);
           throw new Error(t('listingPhotos.copyRefused'));
         }
       }

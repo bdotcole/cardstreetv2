@@ -23,6 +23,15 @@
  * at purchase time, so a buyer is never charged against a seller Stripe hasn't
  * yet activated. See SELLER_UNVERIFIED_* below, app/api/orders/checkout/route.ts,
  * and app/api/checkout/route.ts.
+ *
+ * MIRRORED in the database, which is the authority for the Stripe half:
+ * trg_block_listing_tampering
+ * (supabase/migrations/20261130_listings_client_write_lock.sql) refuses a
+ * browser insert of an on-market listing unless stripe_account_id is set and
+ * stripe_details_submitted is true, raising LISTING_SELLER_NOT_READY. The
+ * checks here run first so a seller gets the draft path and a clear message;
+ * change the Stripe fields here and in that trigger together. The shipping
+ * fields are checked here only.
  */
 
 // ── Shipping fields that both sellers and buyers need ──
@@ -163,6 +172,19 @@ export function checkBuyerProfileComplete(
 export const PROFILE_INCOMPLETE_TOAST =
     'Add your shipping address and phone number in Profile, then connect Stripe payouts before listing a card.';
 export const PROFILE_INCOMPLETE_ERROR_CODE = 'PROFILE_INCOMPLETE';
+
+/**
+ * True for the error the database raises when a seller who has not finished
+ * Stripe onboarding inserts a listing as on the market
+ * (trg_block_listing_tampering). The pre-checks above normally catch this
+ * first, so reaching it means the profile changed between the check and the
+ * write, or the write did not come through this code.
+ */
+export const LISTING_SELLER_NOT_READY_CODE = 'LISTING_SELLER_NOT_READY';
+export function isListingSellerNotReadyDbError(error: unknown): boolean {
+    const message = (error as { message?: unknown } | null | undefined)?.message;
+    return typeof message === 'string' && message.includes(LISTING_SELLER_NOT_READY_CODE);
+}
 
 export const BUYER_PROFILE_INCOMPLETE_TOAST =
     'Add your shipping address and phone number in Profile before checking out.';

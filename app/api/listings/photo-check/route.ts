@@ -23,7 +23,9 @@ import {
 //                                not be read): an honest seller is never blocked
 //                                by a fault of ours.
 //   409 { code: 'PHOTO_COPY' }   the same picture as one already on Cardstreet.
-//                                The form deletes its upload and says so.
+//                                The form says so. The upload stays in the
+//                                bucket, on no listing: a seller's session
+//                                cannot delete from listing-images.
 //
 // This route never deletes anything. It is handed a URL by a client, and a route
 // that removed "the copy" could be pointed at someone else's photo.
