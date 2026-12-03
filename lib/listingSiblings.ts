@@ -37,6 +37,35 @@ export function groupSiblingListings<T extends MarketplaceListing>(listings: T[]
     return out;
 }
 
+/**
+ * Adds a page of rows to a list that is already grouped. Same answer as
+ * groupSiblingListings([...grouped, ...page]), except that a tile gaining no
+ * copy keeps its object: a grid of memoised tiles then draws only the new
+ * ones, where regrouping handed every tile a fresh copy and redrew them all on
+ * each page of an infinite scroll.
+ */
+export function appendSiblingListings<T extends MarketplaceListing>(grouped: T[], page: T[]): T[] {
+    const out = grouped.slice();
+    const position = new Map<string, number>();
+    out.forEach((l, i) => position.set(siblingKey(l), i));
+    for (const l of page) {
+        const own = l.siblingIds?.length ? l.siblingIds : [l.id];
+        const key = siblingKey(l);
+        const at = position.get(key);
+        if (at === undefined) {
+            position.set(key, out.length);
+            out.push({ ...l, siblingIds: [...own], units: own.length });
+            continue;
+        }
+        const rep = out[at];
+        const ids = rep.siblingIds?.length ? rep.siblingIds : [rep.id];
+        const added = own.filter((id) => !ids.includes(id));
+        if (added.length === 0) continue;
+        out[at] = { ...rep, siblingIds: [...ids, ...added], units: ids.length + added.length };
+    }
+    return out;
+}
+
 function siblingKey(l: MarketplaceListing): string {
     return [
         l.seller_id,

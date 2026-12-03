@@ -499,6 +499,18 @@ All `<Image>` components in `cardstreet-mobile/` should pass `cachePolicy="memor
 
 In `cardstreet-mobile/services/pokemonService.ts`, `setsCache` and `cardsCache` are in-memory Maps **backed by AsyncStorage** with TTL — 24h for sets, 6h for cards. Cache key prefix is `pokemonCache:v1:` — bump the version segment if the schema of a cached value changes (e.g. you add a new field to `Card` that consumers now require). Without the version bump, returning users will hit stale shapes from disk and crash.
 
+## The app's marketplace grid: pages, sort pills (2026-12-03)
+
+The founder reported the app's marketplace loading slowly and the Deals / New / Low / High pills lagging. **The database was never the cause**: the default query runs in 5 ms over 2,270 active rows. The wait was in how `components/Marketplace.tsx` asked:
+
+- **A page is counted in rows, and rows fold into tiles.** Identical copies become one tile (`lib/listingSiblings.ts`) and copies sort next to each other, so a page of 20 rows drew 5 tiles under New and 10 under Deals (2,269 active rows are 1,321 tiles). The first screen took two or three requests, one after the other, and a scroll ran into skeletons every few rows. `PAGE_SIZE` is now 40 rows (at least 17 tiles under every sort, same response time, about 5 KB gzipped), and the next page starts `LOAD_AHEAD_PX` before the last row. Do not lower the page size without counting tiles per page again.
+- **A page was two requests end to end** (the rows, then their sellers and watcher counts). Sellers are remembered in the browser for five minutes (`lib/sellerCache.ts`; 56 shops have an active listing, so after the first page there is nothing to read) and the watcher counts arrive after the tiles are drawn (`getActiveListings(filters, { watchCounts: false })`, then the page's `watchCounts`). A page is one request.
+- **Nothing was kept, and a sort tap showed nothing until its answer landed.** `lib/marketplaceFeed.ts` (`marketplaceFeed` in the service) keeps each page for 45 seconds, joins a second request for a page already on its way, and the grid reads the other three sorts 600 ms after a page is shown (not under Data Saver, not for an empty result). A pill tapped after that is drawn from memory in the same frame; one that is not ready dims the old tiles (`showingStale`) until it is. A kept page older than 45 seconds is shown and read again behind it; on opening the screen that limit is 10 seconds (`TRUST_ON_OPEN_MS`), so a card just bought does not sit there for sale. The Shop hub reads the opening page ahead (`prewarmMarketplace`).
+- **Every tile redrew on every state change** (a key in the search box, a pill, the loading flag). Tiles are `components/MarketplaceListingTile.tsx`, memoised, with stable callbacks from the grid; `appendSiblingListings` adds a page without handing untouched tiles a new object.
+- **Every sort ends on `id`** (`buildQuery` in `services/marketplaceService.ts`). Price, listing date and deal ratio all tie (copies of one card share all three), and Postgres may return tied rows in a different order on each request, so a page read by offset could repeat a row or skip one. Keep the tiebreaker on any sort added later.
+
+Offline check: `npx tsx scripts/check-marketplace-feed.ts` (must pass). The desktop marketplace still asks page by page with its own `PAGE_SIZE`; it gains only the seller cache.
+
 ## Internationalization (i18n), locale routing & SEO
 
 CardStreet is Thailand-first and bilingual (Thai + English), built so adding markets/languages later is mostly config. Keep the four axes separate — **language** (UI), **market/region**, **currency**, **catalog** — they are not the same thing (a Thai buyer may want an English UI with THB pricing).

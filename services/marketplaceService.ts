@@ -16,7 +16,9 @@ import {
     PROFILE_INCOMPLETE_ERROR_CODE,
 } from '@/lib/profileValidation';
 import { attachSellers } from '@/lib/publicProfiles';
-import { attachWatchCounts } from '@/lib/listingWatches';
+import { attachSellersCached } from '@/lib/sellerCache';
+import { attachWatchCounts, fetchWatchCounts } from '@/lib/listingWatches';
+import { createMarketplaceFeed } from '@/lib/marketplaceFeed';
 import { MAX_LISTING_UNITS } from '@/lib/listingSiblings';
 import type { ShopAddOnQuery } from '@/lib/shopAddOns';
 import { trackEngagement } from '@/lib/engagementEvents';
@@ -227,8 +229,15 @@ export const marketplaceService = {
     /**
      * Fetch active listings with optional server-side filters.
      * Only fetches fields that are actually rendered — never profiles(*).
+     *
+     * `watchCounts: false` leaves `watch_count` unset and skips its request,
+     * for a caller that draws the tiles first and adds the counts when they
+     * arrive (the app's grid, through `marketplaceFeed` below).
      */
-    async getActiveListings(filters: ListingFilters = {}): Promise<MarketplaceListing[]> {
+    async getActiveListings(
+        filters: ListingFilters = {},
+        options: { watchCounts?: boolean } = {},
+    ): Promise<MarketplaceListing[]> {
         const supabase = createClient();
         const {
             search,
@@ -362,6 +371,13 @@ export const marketplaceService = {
                     default:
                         query = query.order('created_at', { ascending: false });
                 }
+                // Ties are the rule here, not the exception: hundreds of cards
+                // at ฿5, and a seller's copies of one card share a price, a deal
+                // ratio and (inserted together) a created_at. Without a last
+                // key Postgres may order them differently on each request, so
+                // an offset page could repeat rows of the page before it and
+                // skip others for good. The id makes every sort total.
+                query = query.order('id', { ascending: true });
 
                 // Pagination
                 return query.range(from, to);
@@ -424,10 +440,11 @@ export const marketplaceService = {
 
             const listings = rows.map(normalizeListing);
             // Sellers and watcher counts are independent lookups; one round
-            // trip for both.
+            // trip for both. Sellers already read this session cost nothing
+            // (lib/sellerCache.ts), so most pages wait on neither.
             const [withSellers] = await Promise.all([
-                attachSellers(supabase, listings),
-                attachWatchCounts(supabase, listings),
+                attachSellersCached(supabase, listings),
+                options.watchCounts === false ? null : attachWatchCounts(supabase, listings),
             ]);
             return withSellers;
         } catch (error) {
@@ -1037,6 +1054,17 @@ export const marketplaceService = {
         }
     }
 };
+
+/**
+ * The app grid's pages, kept for a short while (lib/marketplaceFeed.ts): a
+ * sort the buyer has already seen, or that was read ahead of the tap, is
+ * answered from memory. Rows come without watcher counts; the page's
+ * `watchCounts` brings them a moment later.
+ */
+export const marketplaceFeed = createMarketplaceFeed({
+    loadRows: (filters) => marketplaceService.getActiveListings(filters, { watchCounts: false }),
+    loadWatchCounts: (listingIds) => fetchWatchCounts(createClient(), listingIds),
+});
 
 /** Statuses under which a listing is the seller's to manage (not sold or cancelled). */
 const LIVE_LISTING_STATUSES = ['active', 'draft', 'paused'] as const;

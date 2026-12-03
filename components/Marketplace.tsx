@@ -1,22 +1,24 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import Image from 'next/image';
 import { createPortal } from 'react-dom';
 import { CURRENCY_SYMBOLS } from '@/constants';
-import { getThumbnailUrl, shouldSkipNextOptimization, CARD_BLUR_DATA_URL } from '@/lib/imageUtils';
+import { getThumbnailUrl } from '@/lib/imageUtils';
 import { useTranslation } from '@/lib/hooks/useTranslation';
 import MarketMovers, { MARKET_MOVERS_ENABLED } from '@/components/MarketMovers';
-import ShippingNote from '@/components/ShippingNote';
-import { showShippingNoteOnTile } from '@/lib/shippingDisplay';
-import { MarketplaceListing, marketplaceService, ListingSort } from '@/services/marketplaceService';
+import MarketplaceListingTile from '@/components/MarketplaceListingTile';
+import {
+  MarketplaceListing,
+  marketplaceFeed,
+  type ListingFilters,
+  type ListingSort,
+  type SellerProfile,
+} from '@/services/marketplaceService';
+import { FEED_FRESH_MS, withWatchCounts, type FeedPage } from '@/lib/marketplaceFeed';
 import { pokemonService } from '@/services/pokemonService';
 import { preloadSearchDictionary } from '@/lib/search/dictionary';
-import { isFailedResult } from '@/lib/search/failedResult';
 import { flushSettledSearch, trackSettledSearch } from '@/lib/searchEvents';
 import { Card } from '@/types';
 import { gamesAvailableInLanguage, getGame, CATALOG_LANGUAGES } from '@/lib/games';
-import { getSellerTrust } from '@/lib/sellerTrust';
 import {
-  getDealPercent,
   LISTING_GRADING_COMPANIES,
   MIN_GRADE_OPTIONS,
   minGradeLabel,
@@ -25,10 +27,7 @@ import {
   gradingFilterLabel,
   type GradingFilter,
 } from '@/lib/listingDisplay';
-import { groupSiblingListings, listingUnits } from '@/lib/listingSiblings';
-import SnipeBadge, { isSnipeListing } from '@/components/SnipeBadge';
-import GradedSlabFrame from '@/components/GradedSlabFrame';
-import ListingWatchBadge from '@/components/ListingWatchBadge';
+import { appendSiblingListings, groupSiblingListings } from '@/lib/listingSiblings';
 import ShopSearchResults from '@/components/ShopSearchResults';
 import { useShopSearch } from '@/lib/hooks/useShopSearch';
 import type { ShopSearchResult } from '@/lib/shopSearch';
@@ -64,9 +63,31 @@ interface MarketplaceProps {
   onBack?: () => void;
 }
 
-// OBO offers are behind a single build-time flag; when off, every tile shows
-// "Buy Now" regardless of a listing's accepts_offers value.
-const OFFERS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_OFFERS === '1';
+// Listing ROWS per request, not tiles. Identical copies fold into one tile (a
+// seller's twenty copies of a card are one tile with "x20"), and copies sort
+// next to each other, so a page of 20 rows drew as few as 5 tiles ("New") or
+// 10 ("Deals") and the first screen took two or three requests, one after the
+// other, to fill. Measured 2026-12-03: 40 rows is at least 17 tiles under
+// every sort, in the same response time (the query is 5 ms either way) and
+// about 5 KB gzipped.
+const PAGE_SIZE = 40;
+
+// The four pills, in the order they are read ahead once a page is on screen.
+const LISTING_SORTS: ListingSort[] = ['best_deals', 'newest', 'price_asc', 'price_desc'];
+
+// A page kept from before this screen opened (the buyer left the Shop tab and
+// came back) is shown at once but read again unless it is this recent: a card
+// they just bought must not sit there for sale.
+const TRUST_ON_OPEN_MS = 10_000;
+
+// How far ahead of the last row the next page starts loading, so a scroll runs
+// into tiles and not into skeletons.
+const LOAD_AHEAD_PX = 1200;
+
+// Data Saver / Lite mode: read only what the buyer asked for.
+const prefersLightData = () =>
+  typeof navigator !== 'undefined'
+  && (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
 
 // The service treats maxPrice >= 100000 as "no upper bound" — keep that
 // sentinel so an untouched price filter never constrains the query.
@@ -78,6 +99,52 @@ const PRICE_PRESETS: Array<[number, number]> = [
   [2000, 10000],
   [10000, PRICE_MAX],
 ];
+
+/** What the grid is showing: the search box, the filter sheet and the sort pill. */
+interface GridQuery {
+  search: string;
+  language: string;
+  game: string;
+  section: 'singles' | 'sealed';
+  priceRange: [number, number];
+  grading: GradingFilter;
+  sort: ListingSort;
+}
+
+// The one place a grid state becomes a listings query, so the page the Shop
+// hub reads ahead (prewarmMarketplace) is the very page the grid then asks for.
+const toListingFilters = (q: GridQuery, offset: number): ListingFilters => ({
+  search: q.search,
+  language: q.language === 'all' ? undefined : q.language,
+  game: q.game === 'all' ? undefined : q.game,
+  kind: q.section,
+  minPrice: q.priceRange[0],
+  maxPrice: q.priceRange[1],
+  grading: q.grading.grading === 'any' ? undefined : q.grading.grading,
+  gradingCompany: q.grading.gradingCompany || undefined,
+  minGrade: q.grading.minGrade || undefined,
+  sort: q.sort,
+  limit: PAGE_SIZE,
+  offset,
+});
+
+/**
+ * Reads the page the marketplace opens on (best deals, singles, no filters)
+ * before the screen itself is up. The Shop hub calls it while its four doors
+ * are showing, so tapping Marketplace draws tiles instead of skeletons.
+ */
+export function prewarmMarketplace(initialGame?: string): void {
+  if (prefersLightData()) return;
+  void marketplaceFeed.load(toListingFilters({
+    search: '',
+    language: 'all',
+    game: initialGame || 'all',
+    section: 'singles',
+    priceRange: [0, PRICE_MAX],
+    grading: NO_GRADING_FILTER,
+    sort: 'best_deals',
+  }, 0));
+}
 
 /** Removable pill for a currently-applied filter, shown under the filter bar. */
 const AppliedChip: React.FC<{ label: React.ReactNode; onRemove: () => void }> = ({ label, onRemove }) => (
@@ -231,9 +298,11 @@ const Marketplace: React.FC<MarketplaceProps> = ({
   }, [emptySearch]);
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [offset, setOffset] = useState(0);
+  // A new sort or filter has been asked for and its rows are not here yet:
+  // the tiles on screen are the previous answer. They dim until it lands,
+  // where they used to sit there looking current while nothing else moved.
+  const [isSwitching, setIsSwitching] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const PAGE_SIZE = 20;
 
   // Debounce search input 400ms
   useEffect(() => {
@@ -252,73 +321,167 @@ const Marketplace: React.FC<MarketplaceProps> = ({
   // between keystrokes on a phone, so trackSettledSearch also waits for the
   // typing to stop: "pik", "pikac", "pikachu" are one search, not three.
   const lastTrackedSearchRef = useRef('');
-  // Leaving the tab unmounts the shop: send the term still waiting to settle.
-  useEffect(() => () => flushSettledSearch('marketplace'), []);
+  // Leaving the tab unmounts the shop: send the term still waiting to settle,
+  // and retire the generation so nothing still in flight draws into it.
+  useEffect(() => () => {
+    flushSettledSearch('marketplace');
+    listingsGenRef.current += 1;
+  }, []);
 
-  // ── Fetch listings whenever filters change ──────────────────────────────────
-  const fetchListings = useCallback(async (reset = false) => {
-    const gen = reset ? ++listingsGenRef.current : listingsGenRef.current;
-    setIsLoading(true);
-    const currentOffset = reset ? 0 : offset;
+  // The pane the tiles scroll in: a new answer starts at its top, and the next
+  // page is fetched while its last row is still LOAD_AHEAD_PX below it.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Rows read so far for the current answer (the next page's offset).
+  const offsetRef = useRef(0);
+  // The generation a "next page" read is in flight for; 0 when none is. Keyed
+  // by generation so a read left over from the previous sort cannot block the
+  // new one's.
+  const loadingMoreGenRef = useRef(0);
+  const firstLoadRef = useRef(true);
 
-    const data = await marketplaceService.getActiveListings({
-      search: debouncedSearch,
-      language: selectedLanguage === 'all' ? undefined : selectedLanguage,
-      game: selectedGame === 'all' ? undefined : selectedGame,
-      kind: section,
-      minPrice: priceRange[0],
-      maxPrice: priceRange[1],
-      grading: gradingFilter.grading === 'any' ? undefined : gradingFilter.grading,
-      gradingCompany: gradingFilter.gradingCompany || undefined,
-      minGrade: gradingFilter.minGrade || undefined,
-      sort: sortOrder,
-      limit: PAGE_SIZE,
-      offset: currentOffset,
-    });
-    if (gen !== listingsGenRef.current) return;
+  const queryFor = useCallback((offset: number): ListingFilters => toListingFilters({
+    search: debouncedSearch,
+    language: selectedLanguage,
+    game: selectedGame,
+    section,
+    priceRange,
+    grading: gradingFilter,
+    sort: sortOrder,
+  }, offset), [debouncedSearch, selectedLanguage, selectedGame, section, priceRange, gradingFilter, sortOrder]);
 
-    // Identical copies (createListing's quantity) fold into one tile carrying a
-    // unit count; hasMore still reads the raw page size.
-    if (reset) {
-      setListings(groupSiblingListings(data));
-      setOffset(PAGE_SIZE);
+  // ── First page, whenever the search, a filter or the sort changes ───────────
+  // A page already in memory (this sort was open a moment ago, or was read
+  // ahead below) is drawn in the same frame as the tap. Otherwise the tiles on
+  // screen dim and one request brings the new ones; their watcher counts
+  // follow without holding the tiles back.
+  useEffect(() => {
+    const gen = ++listingsGenRef.current;
+    const current = () => gen === listingsGenRef.current;
+    const query = queryFor(0);
+    const openedNow = firstLoadRef.current;
+    firstLoadRef.current = false;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+
+    let readAheadTimer: number | undefined;
+    // While the buyer looks at this sort, read the other three for the same
+    // search and filters, one at a time. A pill tapped after that is answered
+    // from memory. Skipped when there is nothing listed (the other orders of
+    // nothing are nothing) and under Data Saver.
+    const readOtherSortsAhead = (page: FeedPage) => {
+      if (page.failed || page.rows.length === 0 || prefersLightData()) return;
+      if (readAheadTimer !== undefined) window.clearTimeout(readAheadTimer);
+      readAheadTimer = window.setTimeout(async () => {
+        for (const sort of LISTING_SORTS) {
+          if (!current()) return;
+          if (sort !== query.sort) await marketplaceFeed.load({ ...query, sort });
+        }
+      }, 600);
+    };
+
+    const show = (page: FeedPage) => {
+      // Identical copies (createListing's quantity) fold into one tile carrying
+      // a unit count; hasMore still reads the raw page size.
+      setListings(groupSiblingListings(page.rows));
+      offsetRef.current = PAGE_SIZE;
+      setHasMore(page.rows.length === PAGE_SIZE);
+      setIsLoading(false);
+      setIsSwitching(false);
       const term = debouncedSearch.trim();
       // The catalog fallback is a singles-only panel (sealed has no catalog
       // counterpart), so a sealed result never arms it.
-      setEmptySearch(term && data.length === 0 && section !== 'sealed' ? term : null);
+      setEmptySearch(term && page.rows.length === 0 && section !== 'sealed' ? term : null);
       if (!term) {
         // Cleared box: searching the same term again is a new search.
         lastTrackedSearchRef.current = '';
       } else if (term !== lastTrackedSearchRef.current) {
         lastTrackedSearchRef.current = term;
         // A failed fetch shows the same empty grid as a miss, but is not one.
-        trackSettledSearch({ term, resultsCount: isFailedResult(data) ? null : data.length, surface: 'marketplace' });
+        trackSettledSearch({ term, resultsCount: page.failed ? null : page.rows.length, surface: 'marketplace' });
+      }
+      void page.watchCounts.then((counts) => {
+        if (current()) setListings((prev) => withWatchCounts(prev, counts));
+      });
+      readOtherSortsAhead(page);
+    };
+
+    const kept = marketplaceFeed.peek(query);
+    if (kept) {
+      show(kept.page);
+      if (kept.ageMs > (openedNow ? TRUST_ON_OPEN_MS : FEED_FRESH_MS)) {
+        void marketplaceFeed.revalidate(query).then((page) => {
+          // Swapped in only while the first page is all that is on screen: once
+          // the buyer has scrolled into the next one, or it is on its way, the
+          // rows under their thumb stay where they are.
+          if (!current() || page.failed) return;
+          if (offsetRef.current !== PAGE_SIZE || loadingMoreGenRef.current === gen) return;
+          show(page);
+        });
       }
     } else {
-      setListings(prev => groupSiblingListings([...prev, ...data]));
-      setOffset(prev => prev + PAGE_SIZE);
+      setIsLoading(true);
+      setIsSwitching(true);
+      void marketplaceFeed.load(query).then((page) => {
+        if (current()) show(page);
+      });
     }
-    setHasMore(data.length === PAGE_SIZE);
-    setIsLoading(false);
-  }, [debouncedSearch, selectedLanguage, selectedGame, section, priceRange, gradingFilter, sortOrder, offset]);
 
-  // When filters change, reset and re-fetch
-  useEffect(() => {
-    setOffset(0);
-    fetchListings(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, selectedLanguage, selectedGame, section, priceRange, gradingFilter, sortOrder]);
+    return () => {
+      if (readAheadTimer !== undefined) window.clearTimeout(readAheadTimer);
+    };
+    // queryFor changes exactly when the search, a filter or the sort does;
+    // the other two are read by `show` and move with it.
+  }, [queryFor, debouncedSearch, section]);
+
+  // ── Next page ────────────────────────────────────────────────────────────────
+  const loadMore = useCallback(async () => {
+    const gen = listingsGenRef.current;
+    if (loadingMoreGenRef.current === gen) return;
+    loadingMoreGenRef.current = gen;
+    setIsLoading(true);
+    const page = await marketplaceFeed.load(queryFor(offsetRef.current));
+    if (loadingMoreGenRef.current === gen) loadingMoreGenRef.current = 0;
+    // The sort or a filter changed while this was in flight: the new answer
+    // owns the grid and the loading flag.
+    if (gen !== listingsGenRef.current) return;
+    setListings((prev) => appendSiblingListings(prev, page.rows));
+    offsetRef.current += PAGE_SIZE;
+    setHasMore(page.rows.length === PAGE_SIZE);
+    setIsLoading(false);
+    void page.watchCounts.then((counts) => {
+      if (gen === listingsGenRef.current) setListings((prev) => withWatchCounts(prev, counts));
+    });
+  }, [queryFor]);
 
   // ── Infinite scroll observer ─────────────────────────────────────────────────
   const observerRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!observerRef.current || !hasMore || isLoading) return;
     const io = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) fetchListings(false);
-    }, { threshold: 0.1 });
+      if (entry.isIntersecting) void loadMore();
+    }, { root: scrollRef.current, rootMargin: `0px 0px ${LOAD_AHEAD_PX}px 0px` });
     io.observe(observerRef.current);
     return () => io.disconnect();
-  }, [hasMore, isLoading, fetchListings]);
+  }, [hasMore, isLoading, loadMore]);
+
+  // The shell hands its handlers down as new closures on each of its renders.
+  // The tiles are memoised, so they get these stable ones, which read whatever
+  // the shell passed last.
+  const handlersRef = useRef({ onSelectCard, onSelectListing, onSellerClick, onBuyNow, onMakeOffer, onRequireAuth });
+  useEffect(() => {
+    handlersRef.current = { onSelectCard, onSelectListing, onSellerClick, onBuyNow, onMakeOffer, onRequireAuth };
+  });
+  const openListing = useCallback((listing: MarketplaceListing) => {
+    const handlers = handlersRef.current;
+    if (handlers.onSelectListing) handlers.onSelectListing(listing);
+    else handlers.onSelectCard(listing.card_data);
+  }, []);
+  const openSeller = useCallback((seller: SellerProfile) => handlersRef.current.onSellerClick(seller), []);
+  const buyNow = useCallback((listing: MarketplaceListing) => handlersRef.current.onBuyNow?.(listing), []);
+  const makeOffer = useCallback((listing: MarketplaceListing) => handlersRef.current.onMakeOffer?.(listing), []);
+  const requireAuth = useCallback(() => handlersRef.current.onRequireAuth?.(), []);
+
+  // The previous answer, still on screen while the next one is read.
+  const showingStale = isSwitching && listings.length > 0;
 
   // Grading only counts (and shows) while the grid can honour it.
   const gradingApplies = section !== 'sealed' && isGradingFilterActive(gradingFilter);
@@ -510,7 +673,7 @@ const Marketplace: React.FC<MarketplaceProps> = ({
       </div>
 
       {/* Scrollable Listings Grid */}
-      <div className="flex-1 overflow-y-auto px-3 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 100px)' }}>
+      <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 100px)' }}>
         {/* Market movers above the listings, while browsing (not searching) singles.
             Off for everyone until a better UI exists; see MARKET_MOVERS_ENABLED. */}
         {MARKET_MOVERS_ENABLED && !debouncedSearch && section === 'singles' && (
@@ -524,193 +687,30 @@ const Marketplace: React.FC<MarketplaceProps> = ({
             className="mb-4"
           />
         )}
-        <div className={`grid ${gridCols === 3 ? 'grid-cols-3 gap-1.5' : 'grid-cols-2 gap-3'}`}>
-          {listings.length > 0 ? listings.map((listing, idx) => {
-            const dealPct = getDealPercent(listing.price, listing.card_data.marketPrice);
-            const thumbUrl = getThumbnailUrl(listing.card_data.images?.small || listing.card_data.imageUrl);
-            // Graded listings render inside the slab frame; its label bar already
-            // shows "PSA 10", so the condition badge is dropped and the deal
-            // badge drops below the label.
-            const slabbed = !!listing.is_graded && !!listing.grading_company;
-            // 3-column tiles are image-first: the price rides the bottom edge
-            // of the art and the details strip keeps only what has no other
-            // home. With six rows of chrome under a ~110px-wide thumbnail the
-            // strip was as tall as the card itself.
-            const compact = gridCols === 3;
-            // Show "Make Offer" only on offer-accepting listings, and only to a
-            // signed-in buyer who isn't the seller. Everyone else (incl. guests
-            // and the flag-off case) gets "Buy Now".
-            const showMakeOffer =
-              OFFERS_ENABLED &&
-              listing.accepts_offers === true &&
-              !!currentUserId &&
-              currentUserId !== listing.seller_id;
-            const formatPrice = (thb: number) => {
-              const v = thb * exchangeRate;
-              return `${CURRENCY_SYMBOLS[currency] || currency}${v < 1 ? v.toFixed(2) : Math.round(v).toLocaleString()}`;
-            };
-            return (
-              <div
-                key={listing.id}
-                onClick={() => onSelectListing ? onSelectListing(listing) : onSelectCard(listing.card_data)}
-                className="bg-slate-800/50 border border-white/5 hover:border-brand-cyan/30 rounded-xl overflow-hidden flex flex-col group active:scale-[0.98] transition-all cursor-pointer"
-              >
-                {/* Card Image — fixed aspect to prevent CLS. The extra wrapper
-                    lets the snipe badge hang past the image's overflow-hidden
-                    edge, straddling the image/details boundary. */}
-                <div className="relative">
-                  <div className="relative aspect-[3/4] bg-brand-darker overflow-hidden">
-                    <GradedSlabFrame company={slabbed ? listing.grading_company : null} grade={listing.grade}>
-                      <Image
-                        src={thumbUrl}
-                        alt={listing.card_data.name || 'Card'}
-                        fill
-                        sizes={gridCols === 3 ? '(max-width: 768px) 30vw, 133px' : '(max-width: 768px) 45vw, 200px'}
-                        loading={idx < 6 ? 'eager' : 'lazy'}
-                        placeholder="blur"
-                        blurDataURL={CARD_BLUR_DATA_URL}
-                        unoptimized={shouldSkipNextOptimization(thumbUrl)}
-                        className={listing.card_data.isSealed ? 'object-contain p-2' : slabbed ? 'object-contain' : 'object-cover'}
-                      />
-                    </GradedSlabFrame>
-                    {dealPct !== null && (
-                      <span className={`absolute left-1.5 bg-brand-green text-brand-darker text-[9px] font-black px-1.5 py-0.5 rounded-md shadow-lg shadow-black/40 ${slabbed ? 'top-11' : 'top-1.5'}`}>
-                        -{dealPct}%
-                      </span>
-                    )}
-                    {/* Watchers, where the condition badge used to be: how
-                        many people have their eye on this card is the nudge;
-                        the condition still reads on the listing sheet. Below
-                        the slab label on graded tiles, like the deal badge. */}
-                    <ListingWatchBadge
-                      listing={listing}
-                      onRequireAuth={onRequireAuth}
-                      className={`absolute right-0 z-10 ${slabbed ? 'top-9' : 'top-0'}`}
-                    />
-
-                    {/* Compact price strip over the card's text box (never its
-                        artwork). Pointer events pass through so the tap still
-                        opens the listing. */}
-                    {compact && (
-                      <div className="absolute inset-x-0 bottom-0 z-10 px-1.5 pb-1.5 pt-7 bg-gradient-to-t from-black/90 via-black/60 to-transparent pointer-events-none">
-                        <div className="flex items-baseline gap-1 min-w-0">
-                          <span className="text-[13px] font-black text-brand-cyan leading-none whitespace-nowrap">
-                            {formatPrice(listing.price)}
-                          </span>
-                          {dealPct !== null && (
-                            <span className="text-[8px] text-slate-400 font-bold line-through truncate">
-                              {formatPrice(listing.card_data.marketPrice)}
-                            </span>
-                          )}
-                          {listingUnits(listing) > 1 && (
-                            <span
-                              title={t('cart.available').replace('{n}', String(listingUnits(listing)))}
-                              className="ml-auto text-[8px] font-black px-1 py-px rounded bg-white/15 text-white whitespace-nowrap"
-                            >
-                              ×{listingUnits(listing)}
-                            </span>
-                          )}
-                        </div>
-                        {showShippingNoteOnTile(listing.price) && (
-                          <ShippingNote variant="short" tone="light" className="block leading-none mt-1" />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  {!compact && listingUnits(listing) > 1 && (
-                    <span
-                      title={t('cart.available').replace('{n}', String(listingUnits(listing)))}
-                      className="absolute bottom-1.5 left-1.5 z-10 text-[9px] font-black px-1.5 py-0.5 rounded-md bg-black/60 text-white border border-white/10 backdrop-blur-sm"
-                    >
-                      ×{listingUnits(listing)}
-                    </span>
-                  )}
-                  {isSnipeListing(listing.price) && (
-                    <SnipeBadge className="absolute -bottom-3 right-1.5 z-10 h-12 w-auto" />
-                  )}
-                </div>
-
-                {/* Card Details */}
-                <div className={`${compact ? 'p-1.5' : 'p-2'} flex flex-col flex-1 min-w-0`}>
-                  <h3 className={`text-white font-bold truncate ${compact ? 'text-[11px] leading-tight' : 'text-xs'}`}>{listing.card_data.name}</h3>
-                  <p className={`text-slate-500 font-bold uppercase tracking-wide truncate mt-0.5 ${compact ? 'text-[8px] leading-tight' : 'text-[9px]'}`}>{listing.card_data.set}</p>
-
-                  {/* Comfortable grid only: the compact grid shows these on the art */}
-                  {!compact && (
-                    <>
-                      {/* Price — asking price with the market price struck through beside it */}
-                      <div className="flex items-baseline gap-1.5 mt-auto pt-1.5 min-w-0">
-                        <p className="text-base font-black text-brand-cyan leading-none whitespace-nowrap">
-                          {formatPrice(listing.price)}
-                        </p>
-                        {dealPct !== null && (
-                          <p className="text-[9px] text-slate-500 font-bold line-through truncate">
-                            {formatPrice(listing.card_data.marketPrice)}
-                          </p>
-                        )}
-                      </div>
-                      {/* Cheap cards only: below ฿200 the shipping is a large share
-                          of the total and finding it at the payment screen is a
-                          bait. Above that it is noise on a tile. */}
-                      {showShippingNoteOnTile(listing.price) && (
-                        <ShippingNote variant="short" className="block mt-0.5" />
-                      )}
-                    </>
-                  )}
-
-                  {/* Seller */}
-                  <div
-                    onClick={(e) => { e.stopPropagation(); if (listing.seller) onSellerClick(listing.seller); }}
-                    className={`flex items-center gap-1 cursor-pointer hover:bg-white/5 rounded-md p-0.5 -m-0.5 transition-colors ${compact ? 'mt-auto pt-1' : 'mt-1.5'}`}
-                  >
-                    <div className={`${compact ? 'w-3 h-3' : 'w-3.5 h-3.5'} rounded-full bg-slate-700 overflow-hidden flex-shrink-0`}>
-                      {listing.seller?.avatar_url && (
-                        <img
-                          src={listing.seller.avatar_url}
-                          alt=""
-                          width={14}
-                          height={14}
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                    </div>
-                    <span className="text-[9px] text-slate-400 font-bold truncate">{listing.seller?.display_name || 'Unknown Seller'}</span>
-                    {(() => {
-                      const trust = getSellerTrust(listing.seller);
-                      if (trust.kind === 'partner')
-                        return <i className="fa-solid fa-circle-check text-[8px] text-brand-cyan flex-shrink-0" title={t('seller.officialPartner')}></i>;
-                      if (trust.kind === 'new')
-                        return null;
-                      return <span className="text-[8px] text-yellow-500 whitespace-nowrap flex-shrink-0">★ {trust.rating.toFixed(1)}</span>;
-                    })()}
-                  </div>
-
-                  {/* Primary action: Make Offer (OBO) or Buy Now (straight to payment) */}
-                  {showMakeOffer ? (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onMakeOffer?.(listing); }}
-                      className={`${compact ? 'mt-1.5 h-7 text-[9px]' : 'mt-2 h-8 text-[10px]'} w-full rounded-lg bg-brand-cyan/10 border border-brand-cyan/40 text-brand-cyan hover:bg-brand-cyan/20 font-black uppercase tracking-wider flex items-center justify-center gap-1.5 active:scale-95 transition-all`}
-                      aria-label={`Make an offer on ${listing.card_data.name}`}
-                    >
-                      {!compact && <i className="fa-solid fa-hand-holding-dollar"></i>}
-                      {t('offer.makeOffer')}
-                    </button>
-                  ) : (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); onBuyNow?.(listing); }}
-                      className={`${compact ? 'mt-1.5 h-7 text-[9px]' : 'mt-2 h-8 text-[10px]'} w-full rounded-lg bg-brand-green text-brand-darker hover:bg-brand-green/90 font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-brand-green/20 active:scale-95 transition-all`}
-                      aria-label={`Buy ${listing.card_data.name} now`}
-                    >
-                      {!compact && <i className="fa-solid fa-bolt"></i>}
-                      {t('marketplace.buyNow')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          }) : !isLoading ? (
+        {/* While a new sort or filter is being read, the previous tiles dim
+            and stop taking taps. The short delay keeps an answer that lands
+            within a frame or two from flickering. */}
+        <div
+          aria-busy={showingStale}
+          className={`grid ${gridCols === 3 ? 'grid-cols-3 gap-1.5' : 'grid-cols-2 gap-3'} ${showingStale ? 'opacity-40 pointer-events-none' : ''}`}
+          style={{ transition: showingStale ? 'opacity 150ms ease 80ms' : 'opacity 100ms ease' }}
+        >
+          {listings.length > 0 ? listings.map((listing, idx) => (
+            <MarketplaceListingTile
+              key={listing.id}
+              listing={listing}
+              eager={idx < 6}
+              compact={gridCols === 3}
+              currency={currency}
+              exchangeRate={exchangeRate}
+              currentUserId={currentUserId}
+              onOpen={openListing}
+              onSellerClick={openSeller}
+              onBuyNow={buyNow}
+              onMakeOffer={makeOffer}
+              onRequireAuth={requireAuth}
+            />
+          )) : !isLoading ? (
             <div className="col-span-full text-center py-20 px-6">
               <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-white/5 mb-4">
                 <i className="fa-solid fa-satellite-dish text-2xl text-slate-600"></i>
@@ -759,8 +759,10 @@ const Marketplace: React.FC<MarketplaceProps> = ({
             </div>
           ) : null}
 
-          {/* Loading skeleton */}
-          {isLoading && [1, 2, 3, 4, 5, 6].map(i => (
+          {/* Loading skeleton: the first load and the next page. A new sort
+              dims the tiles above instead; skeletons under them would sit
+              below the fold. */}
+          {isLoading && !showingStale && [1, 2, 3, 4, 5, 6].map(i => (
             <div key={`skeleton-${i}`} className="bg-slate-800/50 border border-white/5 rounded-xl overflow-hidden animate-pulse">
               <div className="aspect-[3/4] bg-white/5" />
               <div className="p-2 space-y-2">

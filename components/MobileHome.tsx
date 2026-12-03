@@ -16,7 +16,7 @@ import RewardsChip from '@/components/rewards/RewardsChip';
 const RewardsHub = dynamic(() => import('@/components/rewards/RewardsHub'), { ssr: false });
 import { useRewardsSummary } from '@/lib/hooks/useRewardsSummary';
 import Explore from '@/components/Explore';
-import Marketplace from '@/components/Marketplace';
+import Marketplace, { prewarmMarketplace } from '@/components/Marketplace';
 import AddCard from '@/components/AddCard';
 import Vault from '@/components/Vault';
 import Profile from '@/components/Profile';
@@ -472,6 +472,12 @@ export default function HomePage() {
     }, []);
     const [marketGameFilter, setMarketGameFilter] = useState('all');
     const [selectedCard, setSelectedCard] = useState<Card | null>(null);
+
+    // While the Shop hub's doors are showing, read the marketplace's opening
+    // page, so the Marketplace door opens onto tiles rather than skeletons.
+    useEffect(() => {
+        if (activeTab === 'marketplace' && showShopChooser) prewarmMarketplace(marketGameFilter);
+    }, [activeTab, showShopChooser, marketGameFilter]);
 
     // Meta ViewContent: fires once whenever a card detail opens, regardless of
     // which path set selectedCard (marketplace tap, scan match, deep link, etc.).
