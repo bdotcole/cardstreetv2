@@ -465,14 +465,14 @@ export async function fulfillOrdersByTransferGroup(
                         }
 
                         // OBO Best-Offer (Hook 1): this listing is now a confirmed
-                        // sale, so void any remaining open offers on it and notify
-                        // their offerors. Flag-gated (inert while offers are dark)
-                        // and non-fatal. Passing null is fine — the winning offer
-                        // was already stamped with accepted_order_id at checkout,
-                        // and flipping it to `expired` after the order exists is
-                        // harmless (the order is what matters).
+                        // sale, so close every open offer on it and tell the
+                        // offerors who lost out. Flag-gated and non-fatal. The
+                        // buyer is passed so an offer between them and the
+                        // seller is closed without the "Offer expired" notice:
+                        // with null here, the buyer who had just paid an
+                        // accepted offer was sent one.
                         try {
-                            await voidOffersForSoldListing(listing.id, null);
+                            await voidOffersForSoldListing(listing.id, buyerId);
                         } catch (e) {
                             console.error('[Fulfillment] voidOffers (non-fatal):', e);
                             result.errors.push(`voidOffers: ${e}`);
