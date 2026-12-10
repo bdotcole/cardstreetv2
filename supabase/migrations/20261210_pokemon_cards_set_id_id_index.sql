@@ -1,0 +1,42 @@
+-- Index pokemon_cards (set_id, id) so "the first cards of a set, in id order"
+-- stops walking the whole catalog.
+--
+-- The card page's "more from this set" block reads
+--     WHERE set_id = '<set>' ORDER BY id LIMIT 81
+-- (lib/desktopCardData.ts, loadSiblingWindow). With only single-column indexes
+-- on set_id and on id, Postgres has two plans: read the set through the set_id
+-- index and sort it, or walk the primary key in id order and throw away every
+-- row of another set until 81 have matched. For a set of roughly 480 rows or
+-- more it picks the walk, because it assumes a set's rows are spread evenly
+-- through the id order. They are not: a set's ids share a prefix, so they sit
+-- in one place, and everything before that place is read and discarded.
+--
+-- Measured on 2026-12-10 (EXPLAIN ANALYZE, 133k rows, cache already warm):
+--     mtg-who       22,494 rows discarded    30 ms
+--     mtg-fra       24,758 rows discarded   418 ms
+--     op-promo      50,481 rows discarded   365 ms
+--     ygo-qccp-jp  118,323 rows discarded   711 ms
+-- On a cold cache or a busy database that passes the anon role's 3 s
+-- statement_timeout: "sibling window for <set>: canceling statement due to
+-- statement timeout", 7 times in 12 hours that day, and the card page renders
+-- without its block. 57 sets hold more than 300 rows (27,269 cards). The
+-- statement family is also the heaviest anon read on the database: 6.7 million
+-- calls and about 137,000 seconds since pg_stat_statements was reset in May.
+--
+-- The 2026-11-12 look at this error measured one set while it was warm (4.5 ms)
+-- and put the timeouts down to load. The plan was the cause.
+--
+-- With (set_id, id) the rows of one set come out of the index already in id
+-- order, so the read stops after 81 rows whatever the set's size or position.
+--
+-- Run in production on 2026-12-10. The same reads afterwards, all through
+-- idx_pokemon_cards_set_id_id: mtg-who 2 ms, mtg-fra 12 ms, op-promo 13 ms,
+-- ygo-qccp-jp 26 ms; three big sets read for the first time took 52 to 76 ms
+-- and about 400 buffers each, against roughly 15,000 for mtg-fra before.
+--
+-- CONCURRENTLY so catalog writes are not blocked while it builds; it cannot
+-- run inside a transaction, so run this statement on its own. Safe to re-run.
+-- idx_pokemon_cards_set_id and idx_cards_set_id (both plain set_id) become
+-- redundant once this exists; they are left in place here.
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_pokemon_cards_set_id_id
+    ON public.pokemon_cards (set_id, id);

@@ -503,6 +503,10 @@ The `raw_data->tcgplayer` JSONB path keeps the price fallback without pulling th
 
 `.ilike` without wildcards defeats the b-tree index on `set_id` and forces a sequential scan. If you hit a case-mismatch issue, normalize at write time, not query time.
 
+### A set's cards in id order need the `(set_id, id)` index
+
+The card page's "more from this set" block (`lib/desktopCardData.ts:loadSiblingWindow`) reads `WHERE set_id = ? ORDER BY id LIMIT 81`. With only single-column indexes Postgres answered that, for a set of about 480 rows or more, by walking the primary key in id order and discarding every other set's rows (118,323 of them for `ygo-qccp-jp`, 711 ms warm), and on a cold cache the read passed the anon role's 3 s `statement_timeout` ("sibling window for <set>: canceling statement due to statement timeout"). `supabase/migrations/20261210_pokemon_cards_set_id_id_index.sql` (run in production on 2026-12-10) adds `idx_pokemon_cards_set_id_id`; the same reads now take 2 to 76 ms and touch about 400 buffers, against roughly 15,000 for `mtg-fra` before. **A new read that filters on one column, orders by another and takes a LIMIT needs an index on both, in that order**, and it must be measured on a big set that sorts late in id order: a small set, or one read a second time, hides the fault (the 2026-11-12 look measured one warm set and blamed load).
+
 ### `expo-image` cache policy + prefetch (mobile)
 
 All `<Image>` components in `cardstreet-mobile/` should pass `cachePolicy="memory-disk"` so images survive screen unmounts. When a set is selected, call `Image.prefetch(...)` on the first ~30 small-image URLs and on all set logos so the second visit feels instant. The detail screen uses the cached small image as `placeholder` for the large one, eliminating the blank-flash transition.
