@@ -196,13 +196,12 @@ async function getUserNotifContext(userId: string): Promise<{
         // a NULL over these, and an account with no prefs row at all still
         // resolves to opted-in.
         show_live_email: true, show_live_push: true,
-        // Retention pushes (streak-at-risk, weekly digest). These have NO
-        // migration behind them yet, on purpose: the spread above cannot
-        // override a default with a column that does not exist, so both resolve
-        // to opted-in today, and adding real columns later starts honoring them
-        // with no code change. The streak nudge is deliberately push-only —
-        // a daily email about a check-in streak is spam by any measure.
-        streak_push: true,
+        // Retention sends (weekly digest, vault demand, stale listing). These
+        // have NO migration behind them yet, on purpose: the spread above
+        // cannot override a default with a column that does not exist, so they
+        // resolve to opted-in today, and adding real columns later starts
+        // honoring them with no code change. (The daily check-in streak push
+        // was removed on 2026-12-11: the founder found it annoying.)
         digest_email: true, digest_push: true,
         demand_email: true, demand_push: true,
         stale_listing_email: true, stale_listing_push: true,
@@ -2886,75 +2885,6 @@ export async function sendOfferPaymentReminderNotification(
     });
 }
 
-// ─── Internal ops alert: new breaker application ─────────────────────────────
-
-/**
- * Notifies the Cardstreet team when someone applies at /become-a-breaker.
- *
- * Internal ops alert, so it follows sendPartnerActivatedNotification rather
- * than the customer-facing sends above: a single inbox
- * (BREAKER_APPLICATION_NOTIFY_EMAIL, default the founder's address) and inline
- * `content` instead of a Courier template. The "template, never content" rule
- * at the top of this file is about customer mail, where the dashboard owns the
- * copy and the Thai subject needs the Postmark override — neither applies to a
- * plain English alert to ourselves, and a template would be one more thing to
- * author and keep in sync.
- *
- * Body is a triage summary, not the whole application: enough to decide
- * whether to open the review console, with a deep link to it. The long written
- * answers stay in /admin/breakers.
- *
- * Best-effort and never throws — a Courier hiccup must not fail an application
- * that has already been written to the database. The caller fires it via
- * `after()` so the applicant's response isn't waiting on an email.
- */
-/**
- * Streak-at-risk nudge. PUSH ONLY, by design.
- *
- * A daily email reminding someone to open an app is spam, and would burn the
- * sender reputation that the order and shipping mail depends on. Push costs
- * nothing, is silent when declined, and is the channel a daily loop belongs on.
- * Accordingly this returns false rather than falling back to email when the
- * user has no token: no token means no nudge, full stop.
- *
- * Content is inline (no Courier template), so routing must name the FCM
- * provider explicitly — see buildRouting: the bare `push` channel resolves to
- * Courier Inbox for inline content and the notification is silently dropped.
- */
-export async function sendStreakAtRiskPush(
-    userId: string,
-    streak: number,
-): Promise<boolean> {
-    const courier = getCourier();
-    if (!courier) return false;
-
-    const { fcmToken, prefs } = await getUserNotifContext(userId);
-    if (!fcmToken || prefs.streak_push === false) return false;
-
-    try {
-        await courier.send.message({
-            message: {
-                // user_id rides along so a failed send is traceable back to OUR
-                // user id in Courier's log — without it the log shows an opaque
-                // anon_* profile and a dead token can never be pruned.
-                to: { ...buildRecipient(null, fcmToken), user_id: userId },
-                routing: buildRouting(false, true, 'inline'),
-                data: { type: 'streak_at_risk', streak },
-                content: {
-                    // Number first: a tray notification is read at a glance, and
-                    // the streak length IS the reason to care.
-                    title: `${streak} วันติด — อย่าให้ขาด · ${streak}-day streak`,
-                    body: 'เช็คอินวันนี้เพื่อรักษาสตรีคและรับเหรียญ · Check in today to keep your streak and claim your coins.',
-                },
-            } as any,
-        });
-        return true;
-    } catch (error) {
-        console.error(`[Courier] streak nudge to ${userId} failed:`, error);
-        return false;
-    }
-}
-
 export interface WeeklyDigest {
     /** Active listings on cards this user has wishlisted. */
     wishlistMatches: number;
@@ -3187,6 +3117,28 @@ export async function sendStaleListingNudge(
     }
 }
 
+// ─── Internal ops alert: new breaker application ─────────────────────────────
+
+/**
+ * Notifies the Cardstreet team when someone applies at /become-a-breaker.
+ *
+ * Internal ops alert, so it follows sendPartnerActivatedNotification rather
+ * than the customer-facing sends above: a single inbox
+ * (BREAKER_APPLICATION_NOTIFY_EMAIL, default the founder's address) and inline
+ * `content` instead of a Courier template. The "template, never content" rule
+ * at the top of this file is about customer mail, where the dashboard owns the
+ * copy and the Thai subject needs the Postmark override — neither applies to a
+ * plain English alert to ourselves, and a template would be one more thing to
+ * author and keep in sync.
+ *
+ * Body is a triage summary, not the whole application: enough to decide
+ * whether to open the review console, with a deep link to it. The long written
+ * answers stay in /admin/breakers.
+ *
+ * Best-effort and never throws — a Courier hiccup must not fail an application
+ * that has already been written to the database. The caller fires it via
+ * `after()` so the applicant's response isn't waiting on an email.
+ */
 export async function sendBreakerApplicationAlert(application: {
     id: string;
     fullName: string;

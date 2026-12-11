@@ -339,7 +339,7 @@ export default function HomePage() {
             // Falls through: ?tab=vault on the same URL still picks the tab.
         }
 
-        // /?openRewards=1 opens the Rewards Hub — the streak-at-risk push's
+        // /?openRewards=1 opens the Rewards Hub — a rewards push's
         // cold-start fallback, for when the app was killed and no shell was
         // mounted to consume the cs:openRewards event. A sessionStorage flag
         // rather than an event dispatch (the cs_open_payouts pattern): this
@@ -789,7 +789,7 @@ export default function HomePage() {
     // cheapest cross-component channel that survives its z-[200] panels.
     useEffect(() => {
         const onOpenRewards = (e: Event) => {
-            // Mark the event consumed. The streak push's tap handler dispatches
+            // Mark the event consumed. The rewards push tap handler dispatches
             // this cancelable and hard-navigates when nothing cancels it (the
             // cs-open-offers pattern), so without preventDefault a tap would
             // open the hub AND reload the page out from under it.

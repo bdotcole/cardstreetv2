@@ -37,11 +37,12 @@ function routeNotificationTap(data: unknown) {
         }
         return;
     }
-    // Retention pushes. Both are inert without a destination: a nudge that
-    // opens the homepage is the same bug the stream branch above was added to
-    // fix (~667 pushes that all landed nowhere).
-    // rewards_launch = the one-off Rewards launch blast (2026-09-22);
-    // same destination as the streak nudge, the hub itself.
+    // Rewards pushes open the hub. A push that opens the homepage is the same
+    // bug the stream branch above was added to fix (~667 pushes that all
+    // landed nowhere).
+    // rewards_launch = the one-off Rewards launch blast (2026-09-22).
+    // streak_at_risk = the daily check-in streak push, no longer sent
+    // (removed 2026-12-11); kept so one still sitting in a tray opens the hub.
     if (type === 'streak_at_risk' || type === 'rewards_launch') {
         // The Rewards Hub is a shell overlay, not a route — ask the mounted
         // shell to open it, and only hard-navigate if nothing consumed the
