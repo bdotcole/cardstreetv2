@@ -3496,13 +3496,15 @@ export async function sendUnshippedOrderAlert(alert: {
 }
 
 /**
- * The morning support report (lib/supportDigest.server) to the support inbox:
- * one paragraph per line, then a button into the admin's Needs attention list.
+ * The morning support report (lib/supportDigest.server) to the support inbox.
+ * The body is one Elemental `html` element laid out by lib/supportDigestEmail:
+ * the `text` elements it was sent as before 2026-12-13 gave every line the
+ * same weight and printed each admin link as a bare URL.
  * Returns false when nothing was sent.
  */
 export async function sendSupportDigestEmail(digest: {
     title: string;
-    paragraphs: { text: string; muted?: boolean }[];
+    html: string;
 }): Promise<boolean> {
     const courier = getCourier();
     if (!courier) return false;
@@ -3516,15 +3518,7 @@ export async function sendSupportDigestEmail(digest: {
                     version: '2022-01-01',
                     elements: [
                         { type: 'meta', title: digest.title },
-                        ...digest.paragraphs.map((p) => ({ type: 'text', content: p.text, ...(p.muted ? { color: '#6b7280' } : {}) })),
-                        {
-                            type: 'action',
-                            content: 'Open the orders that need attention',
-                            href: `${appBaseUrl()}/admin/orders`,
-                            style: 'button',
-                            align: 'center',
-                            background_color: '#0891b2',
-                        },
+                        { type: 'html', content: digest.html },
                     ],
                 },
                 routing: { method: 'all', channels: ['email'] },
