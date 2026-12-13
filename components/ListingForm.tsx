@@ -17,6 +17,7 @@ import {
   type ListingPhotoSource,
 } from '@/lib/listingPhotoPolicy';
 import { UnsupportedPhotoError, normalizeListingPhoto } from '@/lib/listingPhoto';
+import { photoEntryFor, type PhotoEntry, type PhotoPlatform } from '@/lib/listingPhotoEntry';
 import { marketplaceService } from '@/services/marketplaceService';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Capacitor } from '@capacitor/core';
@@ -288,37 +289,76 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       .replace('{sales}', String(UPLOADS_UNLOCK_AT_DELIVERED_SALES))
       .replace('{price}', LIVE_SHOT_REQUIRED_FROM_THB.toLocaleString());
 
-  const openFilePicker = (side: 'front' | 'back') => {
-    if (side === 'front') frontFileInputRef.current?.click();
-    else backFileInputRef.current?.click();
+  // How this device opens the camera or a picker is decided in
+  // lib/listingPhotoEntry.ts: only the Android app goes through the camera
+  // plugin, and the iPhone app and every browser use the hidden inputs below.
+  // In the iPhone app the plugin's photo never reached this form, and from
+  // 2026-11-08 to 2026-12-13 the plugin was the only way in there.
+  const pluginFailedRef = useRef(false);
+  // How each side's input was last opened, for its change handler to record.
+  const pendingSourceRef = useRef<Record<'front' | 'back', ListingPhotoSource>>({ front: 'upload', back: 'upload' });
+
+  const entryFor = (action: 'shoot' | 'upload'): PhotoEntry =>
+    photoEntryFor(action, {
+      platform: Capacitor.getPlatform() as PhotoPlatform,
+      isComputer,
+      canUpload,
+      pluginFailed: pluginFailedRef.current,
+    });
+
+  const refusalText = (reason: Extract<PhotoEntry, { via: 'refused' }>['reason']) =>
+    reason === 'camera-unavailable'
+      ? t('listingPhotos.cameraFailed')
+      : liveShotRuleText(reason === 'live-shot-needs-phone' ? 'listingPhotos.liveShotNeedsPhone' : 'listingPhotos.liveShotRule');
+
+  // Must run inside the tap, with nothing awaited before it: Safari and the
+  // iPhone app open a file input only for the gesture that asked for it.
+  const openInput = (side: 'front' | 'back', entry: Extract<PhotoEntry, { via: 'input' }>) => {
+    const input = side === 'front' ? frontFileInputRef.current : backFileInputRef.current;
+    if (!input) return;
+    // With `capture` a phone opens its camera and offers nothing else (the
+    // live shot); without it, the photo library and files.
+    if (entry.capture) input.setAttribute('capture', 'environment');
+    else input.removeAttribute('capture');
+    pendingSourceRef.current[side] = entry.source;
+    input.click();
   };
 
-  // Reads the picture the camera plugin handed back. Its own step, with its own
-  // message: until 2026-12 a shot that was taken but could not be read either
-  // vanished without a word (no webPath) or told the seller to "allow the
-  // camera", which they had just used.
+  // A plugin fault turns the form's own picker on for the rest of this form
+  // (see photoEntryFor). A refused permission is not a fault: the seller is
+  // told to allow the camera, and the tile should still be the camera after.
+  const notePluginFailure = (e: unknown) => {
+    const message = String((e as { message?: unknown } | null | undefined)?.message ?? e ?? '');
+    if (!/denied|permission/i.test(message)) pluginFailedRef.current = true;
+  };
+
+  // Reads the picture the camera plugin handed back (Android app only). Its
+  // own step, with its own message: until 2026-12 a shot that was taken but
+  // could not be read either vanished without a word (no webPath) or told the
+  // seller to "allow the camera", which they had just used.
   const readCaptured = async (side: 'front' | 'back', image: { webPath?: string; format?: string }, source: ListingPhotoSource) => {
+    let blob: Blob;
     try {
       if (!image.webPath) throw new Error('camera returned no file path');
       const response = await fetch(image.webPath);
-      const blob = await response.blob();
+      blob = await response.blob();
       if (!blob.size) throw new Error('camera returned an empty file');
-      await acceptPhoto(side, blob, source);
     } catch (e) {
+      pluginFailedRef.current = true;
       console.warn('[ListingForm] Captured photo could not be read:', e);
       reportPhotoFailure('read', e, { source, format: image.format || 'unknown', hasPath: !!image.webPath });
       setError(t('listingPhotos.readFailed'));
-    }
-  };
-
-  const takePhoto = async (side: 'front' | 'back') => {
-    if (photoBusy) return;
-    // A computer's picker is an upload, and is recorded as one.
-    if (isComputer) {
-      if (!canUpload) { setError(liveShotRuleText('listingPhotos.liveShotNeedsPhone')); return; }
-      openFilePicker(side);
       return;
     }
+    await acceptPhoto(side, blob, source);
+  };
+
+  // The photo tile: the live shot on a phone, the file picker on a computer.
+  const takePhoto = async (side: 'front' | 'back') => {
+    if (photoBusy) return;
+    const entry = entryFor('shoot');
+    if (entry.via === 'refused') { setError(refusalText(entry.reason)); return; }
+    if (entry.via === 'input') { openInput(side, entry); return; }
     let image: { webPath?: string; format?: string };
     try {
       image = await Camera.getPhoto({
@@ -331,6 +371,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       // A seller who backs out of the camera has changed their mind; opening a
       // picker on top of that was never wanted anywhere.
       if (/cancel/i.test(String(e?.message ?? e ?? ''))) return;
+      notePluginFailure(e);
       console.warn('[ListingForm] Camera failed:', e);
       reportPhotoFailure('capture', e);
       setError(t('listingPhotos.cameraFailed'));
@@ -343,8 +384,9 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
   // only where the live-shot rule applies.
   const uploadPhoto = async (side: 'front' | 'back') => {
     if (photoBusy) return;
-    if (!canUpload) { setError(liveShotRuleText('listingPhotos.liveShotRule')); return; }
-    if (!Capacitor.isNativePlatform()) { openFilePicker(side); return; }
+    const entry = entryFor('upload');
+    if (entry.via === 'refused') { setError(refusalText(entry.reason)); return; }
+    if (entry.via === 'input') { openInput(side, entry); return; }
     let image: { webPath?: string; format?: string };
     try {
       image = await Camera.getPhoto({
@@ -355,6 +397,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
       });
     } catch (e: any) {
       if (/cancel/i.test(String(e?.message ?? e ?? ''))) return;
+      notePluginFailure(e);
       console.warn('[ListingForm] Photo picker failed:', e);
       reportPhotoFailure('pick', e);
       setError(t('listingPhotos.pickFailed'));
@@ -363,13 +406,13 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
     await readCaptured(side, image, 'upload');
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
+  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>, side: 'front' | 'back') => {
     const file = e.target.files?.[0];
     // Clear the input so picking the same file again still fires onChange
     // (after a format error the seller may retry with the same file).
     e.target.value = '';
     if (!file) return;
-    void acceptPhoto(side, file, 'upload');
+    void acceptPhoto(side, file, pendingSourceRef.current[side]);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -895,7 +938,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
                     accept="image/*" 
                     ref={frontFileInputRef} 
                     className="hidden" 
-                    onChange={(e) => handleFileUpload(e, 'front')} 
+                    onChange={(e) => handleFilePicked(e, 'front')}
                   />
                   <div 
                     onClick={() => takePhoto('front')}
@@ -943,7 +986,7 @@ const ListingForm: React.FC<ListingFormProps> = ({ card, initialCondition, initi
                     accept="image/*" 
                     ref={backFileInputRef} 
                     className="hidden" 
-                    onChange={(e) => handleFileUpload(e, 'back')} 
+                    onChange={(e) => handleFilePicked(e, 'back')}
                   />
                   <div 
                     onClick={() => takePhoto('back')}
