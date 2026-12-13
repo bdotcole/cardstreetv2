@@ -182,7 +182,8 @@ async function main() {
     const r = parseCsvLine(lines[i]);
     const consoleName = r[col['console-name']] || '';
     if (!/^yugioh japanese /i.test(consoleName)) continue;
-    if ((r[col['genre']] || '') !== 'YuGiOh Card') continue;
+    // PriceCharting labels consoles added since late 2026 "YuGiOh Cards" (plural); the older ones still read "YuGiOh Card".
+    if (!/^YuGiOh Cards?$/.test(r[col['genre']] || '')) continue;
     jpRows++;
     const p = parseProduct((r[col['product-name']] || '').trim());
     if (!p) { unparsed++; continue; }
