@@ -17,7 +17,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as Sentry from '@sentry/nextjs';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isTrack17Configured, verifyTrack17Signature, type Track17Info } from '@/lib/track17';
-import { applyTrackingInfo } from '@/lib/externalTracking';
+import { applyTrackingInfo, markTrackingStopped } from '@/lib/externalTracking';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -50,13 +50,8 @@ export async function POST(req: NextRequest) {
             return NextResponse.json({ ok: true, ...result });
         }
         if (event === 'TRACKING_STOPPED') {
-            // Nothing more will arrive for this number. Recorded so the poll and
-            // the auto-complete rule know the carrier has gone quiet.
-            const { error } = await admin
-                .from('shipping_labels')
-                .update({ track17_status: 'Stopped', track17_checked_at: new Date().toISOString() })
-                .eq('handoff_tracking_number', data.number);
-            if (error && error.code !== 'PGRST204' && error.code !== '42703') throw error;
+            // Nothing more will arrive for this number.
+            await markTrackingStopped(admin, data.number);
             return NextResponse.json({ ok: true, stopped: data.number });
         }
         return NextResponse.json({ ok: true, ignored: event });

@@ -22,7 +22,7 @@ import { requireAdminUser } from '@/lib/adminAuth'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { UUID_RE } from '@/lib/adminOrders'
 import { isRealWaybill } from '@/lib/orderGroups'
-import { isByHand } from '@/lib/carriers'
+import { isByHand, normalizeTrackingNumber } from '@/lib/carriers'
 import { HANDOFF_CARRIER_MAX, HANDOFF_TRACKING_MAX, handOffParcel, shipSelf } from '@/lib/parcels'
 import { registerParcelTracking } from '@/lib/externalTracking'
 
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const body = await req.json().catch(() => ({}))
     const carrier = typeof body?.carrier === 'string' ? body.carrier.replace(/\s+/g, ' ').trim() : ''
-    const trackingNumber = typeof body?.trackingNumber === 'string' ? body.trackingNumber.replace(/\s+/g, '').trim() : ''
+    const trackingNumber = typeof body?.trackingNumber === 'string' ? normalizeTrackingNumber(body.trackingNumber) : ''
     if (!carrier || carrier.length > HANDOFF_CARRIER_MAX) return NextResponse.json({ error: 'Choose the carrier the parcel left with' }, { status: 400 })
     if (trackingNumber.length > HANDOFF_TRACKING_MAX) return NextResponse.json({ error: 'That tracking number is too long' }, { status: 400 })
     if (!trackingNumber && !isByHand(carrier)) return NextResponse.json({ error: 'Enter the tracking number from the receipt' }, { status: 400 })

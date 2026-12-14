@@ -93,6 +93,17 @@ export function isByHand(text: string | null | undefined): boolean {
     return matchCarrier(text)?.id === BY_HAND_CARRIER_ID;
 }
 
+/**
+ * The one spelling a parcel number is stored, registered and matched in:
+ * capitals, no whitespace. Carriers print their numbers in capitals and
+ * 17TRACK reports them that way, so a number kept as the seller typed it
+ * ("Th06246651410c") never equalled the one in the carrier's report: order
+ * e1915459 was delivered on 2026-12-06 and still read "shipped" on 12-14.
+ */
+export function normalizeTrackingNumber(text: string | null | undefined): string {
+    return (text || '').replace(/\s+/g, '').toUpperCase();
+}
+
 /** 17TRACK carrier key for a free-text carrier name; null = let 17TRACK detect it. */
 export function track17CodeFor(text: string | null | undefined): number | null {
     return matchCarrier(text)?.track17 ?? null;

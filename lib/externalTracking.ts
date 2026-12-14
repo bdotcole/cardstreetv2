@@ -23,7 +23,7 @@ import {
     TRACK17_LIVE_STATUSES,
     type Track17Info,
 } from '@/lib/track17';
-import { track17CodeFor, isByHand } from '@/lib/carriers';
+import { track17CodeFor, isByHand, normalizeTrackingNumber } from '@/lib/carriers';
 import { sendPackageDeliveredNotification } from '@/lib/courier';
 import { AUTO_COMPLETE_AFTER_DAYS } from '@/lib/orderDisputes';
 
@@ -48,7 +48,7 @@ export async function registerParcelTracking(
     admin: SupabaseClient,
     parcel: { trackingNumber: string | null; carrier: string | null; orderIds: string[] },
 ): Promise<boolean> {
-    const number = (parcel.trackingNumber || '').trim();
+    const number = normalizeTrackingNumber(parcel.trackingNumber);
     if (!number || isByHand(parcel.carrier) || !isTrack17Configured() || parcel.orderIds.length === 0) return false;
     try {
         const res = await registerWithFallback(number, track17CodeFor(parcel.carrier), parcel.orderIds[0]);
@@ -81,6 +81,37 @@ interface TrackedLabelRow {
     orders: { id: string; status: string; buyer_id: string } | { id: string; status: string; buyer_id: string }[] | null;
 }
 
+// Letters, digits and hyphens only: such a number holds no LIKE wildcard (% _)
+// and none of PostgREST's (*), so ILIKE can take it as it is.
+const PLAIN_NUMBER = /^[A-Z0-9-]+$/;
+
+/**
+ * The handed-off label rows travelling under a carrier's number, whatever
+ * case the seller typed it in. 17TRACK reports a number in capitals; rows
+ * written before 2026-12-14 hold it as typed, and an exact match dropped
+ * every report for those without a word (see normalizeTrackingNumber). A
+ * number with any other character falls back to exact matching, on its
+ * normal form and on the report's own spelling.
+ */
+async function handoffLabelsFor(
+    admin: SupabaseClient,
+    rawNumber: string | null | undefined,
+): Promise<{ number: string; labels: TrackedLabelRow[]; error: { message: string } | null }> {
+    const number = normalizeTrackingNumber(rawNumber);
+    if (!number) return { number, labels: [], error: null };
+    const rows = admin
+        .from('shipping_labels')
+        .select('order_id, status, handoff_tracking_number, orders!inner(id, status, buyer_id)')
+        .not('handed_off_at', 'is', null);
+    const { data, error } = await (PLAIN_NUMBER.test(number)
+        ? rows.ilike('handoff_tracking_number', number)
+        : rows.in('handoff_tracking_number', [...new Set([number, (rawNumber || '').trim()])]));
+    if (error) return { number, labels: [], error };
+    const labels = ((data ?? []) as unknown as TrackedLabelRow[])
+        .filter((l) => normalizeTrackingNumber(l.handoff_tracking_number) === number);
+    return { number, labels, error: null };
+}
+
 /**
  * Fold one 17TRACK status into every order travelling under that number.
  * Forward-only CAS on each order, exactly like the Flash webhook; delivered
@@ -88,20 +119,14 @@ interface TrackedLabelRow {
  * the one delivered push per parcel. Returns how many orders moved.
  */
 export async function applyTrackingInfo(admin: SupabaseClient, info: Track17Info): Promise<{ matched: number; advanced: number }> {
-    const number = (info.number || '').trim();
+    const { number, labels, error } = await handoffLabelsFor(admin, info.number);
     if (!number) return { matched: 0, advanced: 0 };
-
-    const { data, error } = await admin
-        .from('shipping_labels')
-        .select('order_id, status, handoff_tracking_number, orders!inner(id, status, buyer_id)')
-        .eq('handoff_tracking_number', number)
-        .not('handed_off_at', 'is', null);
     if (error) {
         Sentry.captureException(new Error(`externalTracking lookup failed: ${error.message}`), { extra: { number } });
         return { matched: 0, advanced: 0 };
     }
-    const labels = (data ?? []) as unknown as TrackedLabelRow[];
     if (labels.length === 0) return { matched: 0, advanced: 0 };
+    const orderIds = labels.map((l) => l.order_id);
 
     const status = info.track_info?.latest_status?.status ?? null;
     const subStatus = info.track_info?.latest_status?.sub_status ?? null;
@@ -112,12 +137,12 @@ export async function applyTrackingInfo(admin: SupabaseClient, info: Track17Info
     // we last heard from the carrier. The label status mirrors Flash's values.
     const stamp: Record<string, unknown> = { track17_status: status, track17_checked_at: now, updated_at: now };
     if (labelStatus) stamp.status = labelStatus;
-    let { error: stampErr } = await admin.from('shipping_labels').update(stamp).eq('handoff_tracking_number', number);
+    let { error: stampErr } = await admin.from('shipping_labels').update(stamp).in('order_id', orderIds);
     if (stampErr && isMissingColumn(stampErr)) {
         ({ error: stampErr } = await admin
             .from('shipping_labels')
             .update(labelStatus ? { status: labelStatus, updated_at: now } : { updated_at: now })
-            .eq('handoff_tracking_number', number));
+            .in('order_id', orderIds));
     }
     if (stampErr) console.error('[ExternalTracking] label update failed:', stampErr.message);
 
@@ -125,7 +150,7 @@ export async function applyTrackingInfo(admin: SupabaseClient, info: Track17Info
         Sentry.captureMessage(`Carrier reports a problem with seller-shipped parcel ${number}: ${status}/${subStatus ?? ''}`, {
             level: 'warning',
             tags: { handler: 'externalTracking', kind: 'carrier_exception' },
-            extra: { number, status, subStatus, orderIds: labels.map((l) => l.order_id) },
+            extra: { number, status, subStatus, orderIds },
         });
     }
 
@@ -170,6 +195,24 @@ export async function applyTrackingInfo(admin: SupabaseClient, info: Track17Info
     return { matched: labels.length, advanced };
 }
 
+/**
+ * 17TRACK has stopped following a number (its TRACKING_STOPPED push): recorded
+ * so the poll and the auto-complete rule know the carrier has gone quiet.
+ * Returns how many label rows it marked; throws on a database error so the
+ * webhook answers 500 and 17TRACK sends the push again.
+ */
+export async function markTrackingStopped(admin: SupabaseClient, rawNumber: string | null | undefined): Promise<number> {
+    const { labels, error } = await handoffLabelsFor(admin, rawNumber);
+    if (error) throw new Error(error.message);
+    if (labels.length === 0) return 0;
+    const { error: upErr } = await admin
+        .from('shipping_labels')
+        .update({ track17_status: 'Stopped', track17_checked_at: new Date().toISOString() })
+        .in('order_id', labels.map((l) => l.order_id));
+    if (upErr && !isMissingColumn(upErr)) throw new Error(upErr.message);
+    return labels.length;
+}
+
 interface PollRow {
     order_id: string;
     handoff_tracking_number: string | null;
@@ -210,10 +253,10 @@ export async function pollExternalTracking(
         return summary;
     }
 
-    // One parcel, many orders: dedupe on the number.
+    // One parcel, many orders: dedupe on the number, in its one spelling.
     const byNumber = new Map<string, PollRow[]>();
     for (const row of (data ?? []) as unknown as PollRow[]) {
-        const n = (row.handoff_tracking_number || '').trim();
+        const n = normalizeTrackingNumber(row.handoff_tracking_number);
         if (!n || isByHand(row.handoff_carrier)) continue;
         byNumber.set(n, [...(byNumber.get(n) || []), row]);
     }
@@ -245,6 +288,17 @@ export async function pollExternalTracking(
                 summary.polled++;
                 const r = await applyTrackingInfo(admin, info);
                 summary.advanced += r.advanced;
+                if (r.matched === 0) {
+                    // Every number asked about is on a parcel in flight, so a
+                    // report that finds none is our matching failing. It did
+                    // so in silence for nine days on order e1915459.
+                    Sentry.captureMessage('17TRACK reported on a parcel in flight that no order could be matched to', {
+                        level: 'warning',
+                        tags: { handler: 'externalTracking', kind: 'report_unmatched' },
+                        fingerprint: ['externalTracking', 'report_unmatched', String(info.number)],
+                        extra: { reported: info.number, asked: batch.map((b) => b.number), status: info.track_info?.latest_status?.status ?? null },
+                    });
+                }
             }
             for (const rej of res.rejected) {
                 console.warn(`[ExternalTracking] gettrackinfo rejected ${rej.number}: ${rej.error?.code} ${rej.error?.message}`);

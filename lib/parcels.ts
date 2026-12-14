@@ -43,7 +43,7 @@ import {
 } from '@/lib/flashExpress';
 import { sendLabelGeneratedNotification, sendShippedNotification } from '@/lib/courier';
 import { isRealWaybill, pickupBookedAt, PICKUP_REBOOK_AFTER_MS, type ShipMethod } from '@/lib/orderGroups';
-import { isByHand } from '@/lib/carriers';
+import { isByHand, normalizeTrackingNumber } from '@/lib/carriers';
 import { registerParcelTracking } from '@/lib/externalTracking';
 
 export const SHIPPING_PROFILE_COLS =
@@ -739,7 +739,7 @@ export async function handOffParcel(
     params: { sellerId: string; orderIds: string[]; carrier: string; trackingNumber?: string | null; notify?: boolean },
 ): Promise<HandoffResult> {
     const carrier = params.carrier.replace(/\s+/g, ' ').trim();
-    const trackingNumber = (params.trackingNumber || '').replace(/\s+/g, ' ').trim() || null;
+    const trackingNumber = normalizeTrackingNumber(params.trackingNumber) || null;
     if (!carrier) return fail(400, 'BAD_CARRIER', 'Name the carrier the parcel left with');
     if (carrier.length > HANDOFF_CARRIER_MAX) return fail(400, 'BAD_CARRIER', 'Carrier name is too long');
     if (trackingNumber && trackingNumber.length > HANDOFF_TRACKING_MAX) {
@@ -874,7 +874,7 @@ export async function shipSelf(
     params: { sellerId: string; orderIds: string[]; carrier: string; trackingNumber?: string | null; notify?: boolean },
 ): Promise<SelfShipResult> {
     const carrier = params.carrier.replace(/\s+/g, ' ').trim();
-    const trackingNumber = (params.trackingNumber || '').replace(/\s+/g, '').trim() || null;
+    const trackingNumber = normalizeTrackingNumber(params.trackingNumber) || null;
     if (!carrier) return fail(400, 'BAD_CARRIER', 'Name the carrier the parcel left with');
     if (carrier.length > HANDOFF_CARRIER_MAX) return fail(400, 'BAD_CARRIER', 'Carrier name is too long');
     if (trackingNumber && trackingNumber.length > HANDOFF_TRACKING_MAX) {
