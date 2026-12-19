@@ -607,6 +607,21 @@ export const GAME_LANDINGS: GameLandingContent[] = [
             th: 'การ์ด Riftbound (League of Legends TCG)',
             en: 'Riftbound — League of Legends TCG in Thailand',
         },
+        priceCheck: {
+            examples: {
+                // English on the Thai page too: Riftbound has no Thai print and
+                // the catalog holds no Thai names for it.
+                th: ['Akali', 'Jayce', 'Seraphine', 'Riven'],
+                en: ['Akali', 'Jayce', 'Seraphine', 'Riven'],
+            },
+            // No settleDays: signature and overnumbered prints carry their own
+            // numbers (189*/166 vs 189/166), so they are separate rows and a
+            // new set's alternate arts cannot hide behind the plain print.
+            searchHint: {
+                th: 'พิมพ์ชื่อการ์ดหรือชื่อแชมเปี้ยนเป็นภาษาอังกฤษ เช่น Akali แล้วดูราคาตลาดเป็นเงินบาทได้ทันที',
+                en: 'Type a card name or a League of Legends champion in English, such as Akali, to see its market price in Thai baht.',
+            },
+        },
         intro: {
             th: [
                 'Riftbound คือการ์ดเกมสะสมจากจักรวาล League of Legends (LoL) โดย Riot Games หรือที่คนไทยเรียกกันสั้น ๆ ว่าการ์ดเกม LoL นั่นเอง Cardstreet รวมการ์ด Riftbound พร้อมราคาตลาดอัปเดตทุกวัน ให้นักสะสมชาวไทยตามเก็บแชมเปียนอย่าง Jinx, Yasuo และ Ahri ได้ตั้งแต่วันแรก',
