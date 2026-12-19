@@ -601,7 +601,7 @@ On an iPhone the app's card page (`components/CardDetails.tsx`) showed the card 
 
 **The rule: an element that keeps a `drop-shadow-*` never has another filter utility (`blur-*`, `grayscale`, `brightness-*` ...) switched off on it.** Fade with `opacity` and `scale`, or put the changing filter on a wrapper. The card picture now fades in on those two alone. No other case in the app on that date (`app/admin/sets` has one on hover, which a phone never triggers).
 
-**Not run on an iPhone.** The cause is read from the screenshot, the live stylesheet and WebKit's source. Locally (Chromium at phone size, the old classes as a control) the old picture's filter went from blur plus shadow to shadow alone, and the fixed one's was the shadow from the first frame to the last. Nothing in that image's code had changed since the first commit, so how long iPhones showed it is not known.
+**Confirmed in the iPhone app on 2026-12-19:** after the deploy and a full restart of the app, the founder reported the card picture sharp. That confirms the fix, not each step of the cause, which was never reproduced on an Apple device: it is read from the screenshot, the live stylesheet and WebKit's source. Locally (Chromium at phone size, the old classes as a control) the old picture's filter went from blur plus shadow to shadow alone, and the fixed one's was the shadow from the first frame to the last. Nothing in that image's code had changed since the first commit, so how long iPhones showed it is not known.
 
 ## Conventions
 
