@@ -211,14 +211,18 @@ const CardDetails: React.FC<CardDetailsProps> = ({
             </div>
           )}
 
-          {/* Main Image with Lazy Loading */}
+          {/* Main Image with Lazy Loading. It fades and grows in; it must never
+              carry a blur. The drop shadow keeps this element's filter list
+              non-empty, and on an iPhone or a Mac WebKit leaves a blur on the
+              picture for good when the blur goes and another filter stays (see
+              "Never switch a filter off beside a drop shadow" in CLAUDE.md). */}
           <Image
             src={displayImageUrl || ""}
             alt={card.name}
             width={280}
             height={392}
             onLoad={() => setImageLoaded(true)}
-            className={`w-full max-w-[280px] drop-shadow-[0_25px_50px_rgba(0,0,0,0.8)] transition-all duration-700 ease-out z-10 ${imageLoaded ? 'opacity-100 scale-100 blur-0' : 'opacity-0 scale-95 blur-sm'}`}
+            className={`w-full max-w-[280px] drop-shadow-[0_25px_50px_rgba(0,0,0,0.8)] transition-[opacity,scale] duration-700 ease-out z-10 ${imageLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-95'}`}
           />
         </div>
 

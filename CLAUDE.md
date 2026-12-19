@@ -592,6 +592,17 @@ CardStreet is Thailand-first and bilingual (Thai + English), built so adding mar
 - **Tile art** is `components/desktop/SetTileArt.tsx`: a plain lazy `<img>` that falls through logo, pack photo, symbol, then a wordmark with the set code. Lighter than the app's `components/SetArtwork.tsx` on purpose (up to 646 tiles on a heavily crawled page). The fallback pictures come from `lib/setArt.ts:resolveMissingSetArt`, shared with `/api/sets` so a set shows the same art in the app and on desktop. Scryfall's black set symbols are inverted in the dark theme only.
 - **Set pages** (`/sets/<id>`) carry `components/desktop/DesktopSetSwitcher.tsx`: older / newer arrows (server-rendered links from `getSetPageData`'s `neighbors`, ordered by release date within the set's game and language) and a **Change set** picker whose list is fetched from `/api/sets` only when the button is reached for. The breadcrumb's game and language crumbs link back into the browser on that shelf.
 
+## Never switch a filter off beside a drop shadow (2026-12-19)
+
+On an iPhone the app's card page (`components/CardDetails.tsx`) showed the card picture blurred and it stayed that way (reported with a screenshot: an 8px blur at full opacity, the text around it sharp). The stored image was sharp. The picture faded in from `blur-sm` to `blur-0` and also carries a drop shadow, and two things met:
+
+- **Tailwind v4 has no `blur-0`.** Its blur scale starts at `blur-xs` and the off switch is `blur-none`, so `blur-0` compiles to nothing and the loaded picture's filter was the drop shadow alone.
+- **WebKit on Apple devices leaves the old blur on.** An element drawn on a layer of its own has its filters handed to Core Animation, and `PlatformCAFilters::setFiltersOnLayer` replaces the layer's filters only when the new list is empty or produces at least one Core Animation filter. A drop shadow is set as the layer's shadow and produces none, so going from `blur(8px) drop-shadow(...)` to `drop-shadow(...)` keeps the blur. Chrome, and so the Android app, draws it correctly.
+
+**The rule: an element that keeps a `drop-shadow-*` never has another filter utility (`blur-*`, `grayscale`, `brightness-*` ...) switched off on it.** Fade with `opacity` and `scale`, or put the changing filter on a wrapper. The card picture now fades in on those two alone. No other case in the app on that date (`app/admin/sets` has one on hover, which a phone never triggers).
+
+**Not run on an iPhone.** The cause is read from the screenshot, the live stylesheet and WebKit's source. Locally (Chromium at phone size, the old classes as a control) the old picture's filter went from blur plus shadow to shadow alone, and the fixed one's was the shadow from the first frame to the last. Nothing in that image's code had changed since the first commit, so how long iPhones showed it is not known.
+
 ## Conventions
 
 - Avoid emojis in code, comments, and UI unless the user explicitly asks for them.
